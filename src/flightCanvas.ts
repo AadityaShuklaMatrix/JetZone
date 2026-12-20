@@ -1,4 +1,5 @@
 import { bearingAndDistanceKm, JetState } from './flightModel';
+import type { Bullet } from './weapons';
 
 export interface ScreenPoint {
   x: number;
@@ -42,7 +43,9 @@ export class FlightCanvasOverlay {
     jet: JetState | null,
     cameraBearingDeg: number,
     project: (lng: number, lat: number) => ScreenPoint,
-    targeting?: TargetingOverlayState
+    targeting?: TargetingOverlayState,
+    bullets: Bullet[] = [],
+    muzzleFlashSec = 0
   ): void {
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -60,6 +63,11 @@ export class FlightCanvasOverlay {
     // 0b. Live cursor targeting line while the aircraft is selected
     if (targeting?.selected && targeting.cursorScreen) {
       this.drawSelectionTargetingLine(ctx, jet, pos, targeting.cursorScreen, targeting.cursorWorld);
+    }
+
+    // 0c. Active straight-line gun tracers
+    if (bullets.length > 0) {
+      this.drawBullets(ctx, bullets, cameraBearingDeg, project);
     }
 
     // 1. Subtle contrail behind the jet (airborne only, brighter & wider when boosting)
@@ -173,6 +181,18 @@ export class FlightCanvasOverlay {
     ctx.lineWidth = 1;
     ctx.stroke();
 
+    // Brief nose muzzle flash when firing
+    if (jet.flying && muzzleFlashSec > 0) {
+      const flash = ctx.createRadialGradient(0, -24, 1, 0, -24, 12);
+      flash.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+      flash.addColorStop(0.45, 'rgba(253, 224, 71, 0.9)');
+      flash.addColorStop(1, 'rgba(249, 115, 22, 0)');
+      ctx.fillStyle = flash;
+      ctx.beginPath();
+      ctx.arc(0, -24, 12, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.restore();
 
     // 3b. Selection reticle around the aircraft when selected
@@ -228,6 +248,49 @@ export class FlightCanvasOverlay {
     ctx.lineTo(-19, 6);
     ctx.lineTo(-3.5, -8);
     ctx.closePath();
+  }
+
+  private drawBullets(
+    ctx: CanvasRenderingContext2D,
+    bullets: Bullet[],
+    cameraBearingDeg: number,
+    project: (lng: number, lat: number) => ScreenPoint
+  ): void {
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const b of bullets) {
+      const head = project(b.lng, b.lat);
+      const lifeRatio = Math.max(0, 1 - b.traveledKm / b.maxRangeKm);
+      const angleRad = ((b.headingDeg - cameraBearingDeg) * Math.PI) / 180;
+      const dx = Math.sin(angleRad);
+      const dy = -Math.cos(angleRad);
+      const tailLen = 14 + lifeRatio * 8;
+      const tailX = head.x - dx * tailLen;
+      const tailY = head.y - dy * tailLen;
+
+      // Outer amber glow
+      ctx.strokeStyle = `rgba(245, 158, 11, ${(0.55 * lifeRatio + 0.2).toFixed(3)})`;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(tailX, tailY);
+      ctx.lineTo(head.x, head.y);
+      ctx.stroke();
+
+      // Bright core tracer
+      ctx.strokeStyle = `rgba(254, 249, 195, ${(0.85 * lifeRatio + 0.15).toFixed(3)})`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(tailX + dx * 4, tailY + dy * 4);
+      ctx.lineTo(head.x, head.y);
+      ctx.stroke();
+
+      // Crisp tip dot
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(head.x, head.y, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   private drawSelectionRing(ctx: CanvasRenderingContext2D, pos: ScreenPoint): void {

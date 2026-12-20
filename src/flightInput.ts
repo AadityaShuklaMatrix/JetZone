@@ -7,8 +7,10 @@ export type TurnAxis = -1 | 0 | 1;
 export class FlightInput {
   private keyLeft = false;
   private keyRight = false;
+  private keyFire = false;
   private btnLeft = false;
   private btnRight = false;
+  private btnFire = false;
 
   constructor() {
     window.addEventListener('keydown', this.onKeyDown);
@@ -22,6 +24,36 @@ export class FlightInput {
     if (left && !right) return -1;
     if (right && !left) return 1;
     return 0;
+  }
+
+  public isFiring(): boolean {
+    return this.keyFire || this.btnFire;
+  }
+
+  public bindFireButton(element: HTMLElement): () => void {
+    const setActive = (active: boolean) => {
+      this.btnFire = active;
+      element.classList.toggle('active', active);
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      e.preventDefault();
+      element.setPointerCapture?.(e.pointerId);
+      setActive(true);
+    };
+    const onPointerUp = () => setActive(false);
+
+    element.addEventListener('pointerdown', onPointerDown);
+    element.addEventListener('pointerup', onPointerUp);
+    element.addEventListener('pointercancel', onPointerUp);
+    element.addEventListener('lostpointercapture', onPointerUp);
+
+    return () => {
+      element.removeEventListener('pointerdown', onPointerDown);
+      element.removeEventListener('pointerup', onPointerUp);
+      element.removeEventListener('pointercancel', onPointerUp);
+      element.removeEventListener('lostpointercapture', onPointerUp);
+    };
   }
 
   public bindSteerButton(element: HTMLElement, direction: -1 | 1): () => void {
@@ -60,6 +92,8 @@ export class FlightInput {
       this.keyLeft = true;
     } else if (key === 'd' || key === 'arrowright') {
       this.keyRight = true;
+    } else if (key === 'f') {
+      this.keyFire = true;
     }
   };
 
@@ -69,14 +103,18 @@ export class FlightInput {
       this.keyLeft = false;
     } else if (key === 'd' || key === 'arrowright') {
       this.keyRight = false;
+    } else if (key === 'f') {
+      this.keyFire = false;
     }
   };
 
   private onBlur = (): void => {
     this.keyLeft = false;
     this.keyRight = false;
+    this.keyFire = false;
     this.btnLeft = false;
     this.btnRight = false;
+    this.btnFire = false;
   };
 
   public destroy(): void {

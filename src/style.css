@@ -308,14 +308,16 @@ body,
 
 .steer-row {
   display: flex;
-  gap: 14px;
+  flex-wrap: nowrap;
+  gap: 12px;
 }
 
 .steer-btn {
-  padding: 11px 22px;
+  padding: 11px 20px;
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.05em;
+  white-space: nowrap;
   color: #f8fafc;
   background: rgba(15, 23, 34, 0.86);
   backdrop-filter: blur(8px);
@@ -344,6 +346,7 @@ body,
   font-size: 13px;
   font-weight: 800;
   letter-spacing: 0.05em;
+  white-space: nowrap;
   color: #ffffff;
   background: linear-gradient(135deg, #ea580c, #f97316);
   border: 1px solid rgba(253, 186, 116, 0.7);
@@ -374,6 +377,43 @@ body,
   color: #cbd5e1;
   box-shadow: none;
   cursor: not-allowed;
+}
+
+.fire-btn {
+  min-width: 148px;
+  padding: 11px 18px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  color: #ffffff;
+  background: linear-gradient(135deg, #b91c1c, #dc2626);
+  border: 1px solid rgba(252, 165, 165, 0.65);
+  border-radius: 999px;
+  cursor: pointer;
+  touch-action: none;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 6px 18px rgba(185, 28, 28, 0.35);
+  transition: transform 0.08s ease, filter 0.12s ease, background 0.12s ease;
+}
+
+.fire-btn:hover:not(.empty) {
+  filter: brightness(1.1);
+}
+
+.fire-btn.active,
+.fire-btn:active:not(.empty) {
+  background: linear-gradient(135deg, #dc2626, #f59e0b);
+  border-color: #fde047;
+  box-shadow: 0 0 20px rgba(245, 158, 11, 0.65);
+  transform: scale(0.96);
+}
+
+.fire-btn.empty {
+  background: rgba(51, 65, 85, 0.88);
+  border-color: rgba(148, 163, 184, 0.4);
+  color: #cbd5e1;
+  box-shadow: none;
 }
 
 .hint-bar {

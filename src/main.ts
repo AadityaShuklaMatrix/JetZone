@@ -17,6 +17,7 @@ import {
   FALLBACK_REGIONS,
   TerritoryRegion,
 } from './territoryRegion';
+import { createGunState, stepGun } from './weapons';
 
 const spawnModal = document.getElementById('spawn-modal')!;
 const btnUseGps = document.getElementById('btn-use-gps') as HTMLButtonElement;
@@ -28,6 +29,7 @@ const hudBase = document.getElementById('hud-base')!;
 const hudArea = document.getElementById('hud-area')!;
 const hudSpeed = document.getElementById('hud-speed')!;
 const hudHeading = document.getElementById('hud-heading')!;
+const hudAmmo = document.getElementById('hud-ammo')!;
 
 const btnCenterJet = document.getElementById('btn-center-jet')!;
 const centerLabel = document.getElementById('center-label')!;
@@ -40,10 +42,12 @@ const btnZoomOut = document.getElementById('btn-zoom-out')!;
 const btnTakeoff = document.getElementById('btn-takeoff') as HTMLButtonElement;
 const steerRow = document.getElementById('steer-row')!;
 const btnBankLeft = document.getElementById('btn-bank-left')!;
+const btnFire = document.getElementById('btn-fire') as HTMLButtonElement;
 const btnBoost = document.getElementById('btn-boost') as HTMLButtonElement;
 const btnBankRight = document.getElementById('btn-bank-right')!;
 
 let jet: JetState | null = null;
+const gun = createGunState();
 let homeTerritory: TerritoryRegion | null = null;
 let jetSelected = false;
 let cursorScreen: ScreenPoint | null = null;
@@ -73,6 +77,7 @@ const overlay = new FlightCanvasOverlay(document.getElementById('flight-canvas')
 
 flightInput.bindSteerButton(btnBankLeft, -1);
 flightInput.bindSteerButton(btnBankRight, 1);
+flightInput.bindFireButton(btnFire);
 
 interface RecenterAnimation {
   startLat: number;
@@ -202,6 +207,17 @@ function handleTakeOff(): void {
 function handleBoost(): void {
   if (!jet || !jet.flying) return;
   activateBoost(jet);
+}
+
+function updateFireButton(): void {
+  if (!jet || !jet.flying) return;
+  if (gun.ammo === 0) {
+    btnFire.textContent = `⏳ REFILL ${Math.ceil(gun.refillTimerSec)}s`;
+    btnFire.classList.add('empty');
+  } else {
+    btnFire.textContent = `🔫 FIRE (F) ${gun.ammo}`;
+    btnFire.classList.remove('empty');
+  }
 }
 
 function updateBoostButton(): void {
@@ -400,9 +416,10 @@ function frame(nowMs: number): void {
   lastFrameMs = nowMs;
 
   if (jet) {
-    // 1. Step jet physics (no-op while parked)
+    // 1. Step jet physics and guns
     const turnAxis = flightInput.getTurnAxis();
     stepJet(jet, turnAxis, dt);
+    stepGun(gun, jet, flightInput.isFiring(), dt);
 
     // 2. Camera follows jet when locked; stays free when exploring map
     if (mapController.isFollowing()) {
@@ -455,7 +472,9 @@ function frame(nowMs: number): void {
         selected: jetSelected,
         cursorScreen,
         cursorWorld,
-      }
+      },
+      gun.bullets,
+      gun.muzzleFlashSec
     );
 
     // 4. Update telemetry HUD
@@ -475,7 +494,12 @@ function frame(nowMs: number): void {
     }
     hudSpeed.textContent = `${Math.round(jet.speedKmh)} km/h`;
     hudHeading.textContent = `${hdgRounded}° ${cardinalLabel(hdgRounded)}`;
+    hudAmmo.textContent =
+      gun.ammo < gun.maxAmmo
+        ? `${gun.ammo}/${gun.maxAmmo} (+10 in ${Math.ceil(gun.refillTimerSec)}s)`
+        : `${gun.ammo}/${gun.maxAmmo}`;
     compassArrow.style.transform = `rotate(${-cameraBearingDeg}deg)`;
+    updateFireButton();
     updateBoostButton();
   }
 
@@ -499,5 +523,11 @@ requestAnimationFrame(frame);
     mode: mapController.getMode(),
     following: mapController.isFollowing(),
     selected: jetSelected,
+    gun: {
+      ammo: gun.ammo,
+      maxAmmo: gun.maxAmmo,
+      activeBullets: gun.bullets.length,
+      refillTimerSec: gun.refillTimerSec,
+    },
   }),
 };

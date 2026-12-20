@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>GlobeJet — Milestone 3: Home Territory</title>
+    <title>GlobeJet — Milestone 4: Basic Weapons</title>
   </head>
   <body>
     <div id="map"></div>
@@ -26,13 +26,14 @@
     </div>
 
     <div class="hud-top-left">
-      <div class="brand">GLOBEJET <span class="badge">M3 • HOME BASE</span></div>
+      <div class="brand">GLOBEJET <span class="badge">M4 • GUNS</span></div>
       <div class="telemetry" id="telemetry">
         <span>STATE <strong id="hud-state">SETUP</strong></span>
         <span>BASE <strong id="hud-base">—</strong></span>
         <span>AREA <strong id="hud-area">—</strong></span>
         <span>SPD <strong id="hud-speed">0 km/h</strong></span>
         <span>HDG <strong id="hud-heading">0° N</strong></span>
+        <span>AMMO <strong id="hud-ammo">40/40</strong></span>
       </div>
     </div>
 
@@ -57,11 +58,12 @@
       </button>
       <div id="steer-row" class="steer-row hidden">
         <button id="btn-bank-left" class="steer-btn" title="Bank Left (A / ←)">◀ BANK LEFT</button>
+        <button id="btn-fire" class="fire-btn" title="Fire Guns (Hold F)">🔫 FIRE (F) 40</button>
         <button id="btn-boost" class="boost-btn ready" title="3x Speed Boost for 15s (Space)">⚡ BOOST (Space)</button>
         <button id="btn-bank-right" class="steer-btn" title="Bank Right (D / →)">BANK RIGHT ▶</button>
       </div>
       <div class="hint-bar" id="hint-bar">
-        Click Jet → Click Map: Lock Destination • Drag: Explore Map • C: Center • Space: Take Off / 3x Boost • A/D: Steer
+        Hold F: Fire Guns • Space: Take Off / 3x Boost • Click Jet → Click Map: Lock Destination • A/D: Steer • C: Center
       </div>
     </div>
 
