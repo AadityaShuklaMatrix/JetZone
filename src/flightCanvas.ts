@@ -1,0 +1,157 @@
+import { JetState } from './flightModel';
+
+export interface ScreenPoint {
+  x: number;
+  y: number;
+}
+
+export class FlightCanvasOverlay {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private dpr = 1;
+  private width = 0;
+  private height = 0;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Could not acquire 2D context for flight canvas');
+    this.ctx = ctx;
+
+    this.resize();
+    window.addEventListener('resize', this.resize);
+  }
+
+  private resize = (): void => {
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.width = window.innerWidth;
+    this.height = window.innerHeight;
+    this.canvas.width = Math.round(this.width * this.dpr);
+    this.canvas.height = Math.round(this.height * this.dpr);
+    this.canvas.style.width = `${this.width}px`;
+    this.canvas.style.height = `${this.height}px`;
+  };
+
+  public render(
+    jet: JetState,
+    cameraBearingDeg: number,
+    project: (lng: number, lat: number) => ScreenPoint
+  ): void {
+    const ctx = this.ctx;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, this.width, this.height);
+
+    // 1. Subtle contrail behind the jet
+    if (jet.trail.length > 2) {
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (let i = 1; i < jet.trail.length; i++) {
+        const p0 = project(jet.trail[i - 1].lng, jet.trail[i - 1].lat);
+        const p1 = project(jet.trail[i].lng, jet.trail[i].lat);
+        const alpha = (i / jet.trail.length) * 0.42;
+        ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = 1.5 + (i / jet.trail.length) * 2.2;
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    const pos = project(jet.lng, jet.lat);
+    // Screen rotation: 0 rad points straight UP (North when cameraBearing=0)
+    const screenAngleRad = ((jet.headingDeg - cameraBearingDeg) * Math.PI) / 180;
+    // Slight wing foreshortening when banking
+    const bankScaleX = 1 - Math.abs(jet.bankDeg) / 110;
+
+    // 2. Ground altitude shadow (offset SE to match NW hillshade light)
+    ctx.save();
+    ctx.translate(pos.x + 18, pos.y + 22);
+    ctx.rotate(screenAngleRad);
+    ctx.scale(bankScaleX * 0.88, 0.88);
+    this.drawJetPath(ctx);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+    ctx.fill();
+    ctx.restore();
+
+    // 3. Player fighter jet
+    ctx.save();
+    ctx.translate(pos.x, pos.y);
+    ctx.rotate(screenAngleRad);
+    ctx.scale(bankScaleX, 1);
+
+    // Subtle afterburner exhaust glow
+    const glow = ctx.createRadialGradient(0, 20, 1, 0, 22, 11);
+    glow.addColorStop(0, 'rgba(56, 189, 248, 0.95)');
+    glow.addColorStop(0.5, 'rgba(251, 146, 60, 0.55)');
+    glow.addColorStop(1, 'rgba(251, 146, 60, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 21, 11, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Fuselage & swept wings
+    this.drawJetPath(ctx);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#0f172a';
+    ctx.stroke();
+
+    // Wing accent stripes
+    ctx.strokeStyle = '#0284c7';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-14, 7);
+    ctx.lineTo(-6, 2);
+    ctx.moveTo(14, 7);
+    ctx.lineTo(6, 2);
+    ctx.stroke();
+
+    // Cockpit canopy
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.ellipse(0, -6, 2.5, 6.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  private drawJetPath(ctx: CanvasRenderingContext2D): void {
+    ctx.beginPath();
+    // Nose tip
+    ctx.moveTo(0, -21);
+    // Forward fuselage right
+    ctx.lineTo(3.5, -8);
+    // Swept right main wing
+    ctx.lineTo(19, 6);
+    ctx.lineTo(19, 10);
+    ctx.lineTo(4.5, 6);
+    // Right tailplane
+    ctx.lineTo(9.5, 16);
+    ctx.lineTo(9.5, 19);
+    ctx.lineTo(3, 16.5);
+    // Exhaust nozzle
+    ctx.lineTo(2, 19);
+    ctx.lineTo(-2, 19);
+    ctx.lineTo(-3, 16.5);
+    // Left tailplane
+    ctx.lineTo(-9.5, 19);
+    ctx.lineTo(-9.5, 16);
+    ctx.lineTo(-4.5, 6);
+    // Swept left main wing
+    ctx.lineTo(-19, 10);
+    ctx.lineTo(-19, 6);
+    ctx.lineTo(-3.5, -8);
+    ctx.closePath();
+  }
+
+  public destroy(): void {
+    window.removeEventListener('resize', this.resize);
+  }
+}

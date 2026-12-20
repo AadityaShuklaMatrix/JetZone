@@ -6,15 +6,17 @@ GlobeJet is a browser-based multiplayer aerial combat and territory game over a 
 ## Key Files
 - `docs/superpowers/plans/2026-12-20-globejet.md` — Functionality-first 12-milestone plan (Git commits compulsory at every milestone).
 - `docs/superpowers/specs/2026-12-20-globejet-design.md` — Full gameplay and rules specification.
-- `index.html` & `src/style.css` — Full-screen map layout and minimal HUD.
-- `src/mapController.ts` — Realistic MapLibre terrain map (OpenFreeMap Liberty + AWS Terrarium hillshading) with smooth pan, zoom, and North-Up / Free-Rotate controls.
-- `src/main.ts` — Connects HUD buttons and live coordinate/zoom/bearing readout to the map controller.
+- `src/flightModel.ts` — Pure jet flight physics (~1,000 km/h cruise, 75°/s banking, contrail history).
+- `src/flightInput.ts` — Named-action steering input (`A`/`D`, `←`/`→`, and on-screen bank buttons).
+- `src/flightCanvas.ts` — 60 FPS HiDPI canvas overlay drawing the fighter jet, altitude shadow, and contrail.
+- `src/mapController.ts` — Realistic MapLibre terrain map (OpenFreeMap Liberty + AWS Terrarium hillshading) locked smoothly to the jet.
+- `src/main.ts`, `index.html`, `src/style.css` — 60 FPS flight loop, Nose-Up / North-Up toggle, zoom controls, and flight HUD.
 
 ## Current Status
-- **Milestone 1 (Basic Map Control): Complete & verified in browser.**
-- Realistic shaded terrain map renders with hills, water, highways, and upright rotating labels.
-- Pan, zoom, rotation, and North-Up reset work smoothly with mouse, keyboard (`WASD`/Arrows, `Q`/`E`, `+`/`-`), and HUD buttons.
+- **Milestone 1 (Basic Map Control): Complete & committed.**
+- **Milestone 2 (Flight Over Map Controls): Complete, verified in browser & committed.**
+- Single jet flies smoothly at 1,000 km/h over scrolling terrain with ground shadow, contrail, keyboard/touch steering, zoom, and Nose-Up / North-Up switching.
 
 ## Next Steps
-- Have the user try Milestone 1 in the browser (`http://127.0.0.1:5173/`) and confirm it feels locked in.
-- **Milestone 2 (Flight Over Map Controls):** Add a single jet flying smoothly at ~1,000 km/h with left/right steering and Nose-Up / North-Up view.
+- Have the user test Milestone 2 in the browser (`http://127.0.0.1:5173/`) and confirm Milestones 1 & 2 are locked in.
+- **Milestone 3 (Home Square & Geo-Markers):** Divide Earth into 5 km × 5 km squares, assign a home square via location/geo-marker (or region picker), highlight it on the map, and start parked with a Take Off action.

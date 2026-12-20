@@ -1,0 +1,81 @@
+export interface TrailPoint {
+  lat: number;
+  lng: number;
+}
+
+export interface JetState {
+  lat: number;
+  lng: number;
+  /** Clockwise degrees from North: 0 = N, 90 = E, 180 = S, 270 = W */
+  headingDeg: number;
+  /** Ground speed in km/h */
+  speedKmh: number;
+  /** Visual roll/bank angle in degrees (-25..+25) */
+  bankDeg: number;
+  /** Recent world positions for subtle wingtip/engine contrail */
+  trail: TrailPoint[];
+}
+
+export const CRUISE_SPEED_KMH = 1000;
+export const CRUISE_TURN_RATE_DEG_PER_SEC = 75;
+
+const METERS_PER_DEG_LAT = 111_320;
+const MAX_TRAIL_POINTS = 90;
+
+export function wrapHeadingDeg(deg: number): number {
+  const wrapped = ((deg % 360) + 360) % 360;
+  return wrapped === 360 ? 0 : wrapped;
+}
+
+export function shortestAngleDeltaDeg(fromDeg: number, toDeg: number): number {
+  return ((((toDeg - fromDeg) % 360) + 540) % 360) - 180;
+}
+
+export function createInitialJet(lat = 37.7749, lng = -122.4194, headingDeg = 0): JetState {
+  return {
+    lat,
+    lng,
+    headingDeg: wrapHeadingDeg(headingDeg),
+    speedKmh: CRUISE_SPEED_KMH,
+    bankDeg: 0,
+    trail: [{ lat, lng }],
+  };
+}
+
+/**
+ * Advances the jet smoothly forward at its current speed and turn input.
+ * turnAxis: -1 (bank left / counter-clockwise), 0 (straight), +1 (bank right / clockwise)
+ */
+export function stepJet(jet: JetState, turnAxis: -1 | 0 | 1, dtSec: number): void {
+  const dt = Math.min(0.05, Math.max(0, dtSec));
+  if (dt === 0) return;
+
+  // Update heading
+  jet.headingDeg = wrapHeadingDeg(jet.headingDeg + turnAxis * CRUISE_TURN_RATE_DEG_PER_SEC * dt);
+
+  // Smooth visual bank roll (frame-rate independent)
+  const targetBank = turnAxis * 24;
+  const bankBlend = 1 - Math.exp(-12 * dt);
+  jet.bankDeg += (targetBank - jet.bankDeg) * bankBlend;
+
+  // Move forward along heading (0 = North, 90 = East)
+  const speedMps = (jet.speedKmh * 1000) / 3600;
+  const headingRad = (jet.headingDeg * Math.PI) / 180;
+  const dNorthMeters = speedMps * Math.cos(headingRad) * dt;
+  const dEastMeters = speedMps * Math.sin(headingRad) * dt;
+
+  const nextLat = Math.max(-84.5, Math.min(84.5, jet.lat + dNorthMeters / METERS_PER_DEG_LAT));
+  const cosLat = Math.max(0.1, Math.cos((nextLat * Math.PI) / 180));
+  let nextLng = jet.lng + dEastMeters / (METERS_PER_DEG_LAT * cosLat);
+  if (nextLng > 180) nextLng -= 360;
+  if (nextLng < -180) nextLng += 360;
+
+  jet.lat = nextLat;
+  jet.lng = nextLng;
+
+  // Append trail point
+  jet.trail.push({ lat: jet.lat, lng: jet.lng });
+  if (jet.trail.length > MAX_TRAIL_POINTS) {
+    jet.trail.shift();
+  }
+}
