@@ -25,6 +25,10 @@ export class TerrainMapController {
   private map: MapLibreMap;
   private mode: CameraOrientationMode = 'nose-up';
   private following = true;
+  private pointerDownOnMap = false;
+  private pointerStartX = 0;
+  private pointerStartY = 0;
+  private wheelPauseUntilMs = 0;
   private loaded = false;
   private targetZoom: number;
   private onFollowChange?: (following: boolean) => void;
@@ -67,7 +71,16 @@ export class TerrainMapController {
       this.targetZoom = this.map.getZoom();
     });
 
-    // As soon as the user drags or rotates the map manually, unlock camera follow
+    // Pause flight camera updates as soon as the user presses down on the map canvas,
+    // so MapLibre's drag/rotate gesture is never interrupted by per-frame jumpTo() calls.
+    const canvas = this.map.getCanvas();
+    canvas.addEventListener('pointerdown', this.onCanvasPointerDown);
+    canvas.addEventListener('wheel', this.onCanvasWheel, { passive: true });
+    window.addEventListener('pointermove', this.onWindowPointerMove);
+    window.addEventListener('pointerup', this.onWindowPointerUp);
+    window.addEventListener('pointercancel', this.onWindowPointerUp);
+
+    // Also unlock if MapLibre reports a drag or rotate directly
     this.map.on('dragstart', () => {
       this.setFollowing(false);
     });
@@ -77,6 +90,29 @@ export class TerrainMapController {
       }
     });
   }
+
+  private onCanvasPointerDown = (e: PointerEvent): void => {
+    this.pointerDownOnMap = true;
+    this.pointerStartX = e.clientX;
+    this.pointerStartY = e.clientY;
+  };
+
+  private onCanvasWheel = (): void => {
+    this.wheelPauseUntilMs = performance.now() + 180;
+  };
+
+  private onWindowPointerMove = (e: PointerEvent): void => {
+    if (!this.pointerDownOnMap) return;
+    const dx = e.clientX - this.pointerStartX;
+    const dy = e.clientY - this.pointerStartY;
+    if (dx * dx + dy * dy >= 16) {
+      this.setFollowing(false);
+    }
+  };
+
+  private onWindowPointerUp = (): void => {
+    this.pointerDownOnMap = false;
+  };
 
   private addTerrainHillshade(): void {
     if (this.map.getSource('terrain-dem')) return;
@@ -152,6 +188,8 @@ export class TerrainMapController {
   }
 
   public setFlightCamera(lng: number, lat: number, bearingDeg: number): void {
+    // Never interrupt an active pointer press/drag or wheel zoom on the map canvas
+    if (this.pointerDownOnMap || performance.now() < this.wheelPauseUntilMs) return;
     this.map.jumpTo({
       center: [lng, lat],
       bearing: bearingDeg,
@@ -177,6 +215,12 @@ export class TerrainMapController {
   }
 
   public destroy(): void {
+    const canvas = this.map.getCanvas();
+    canvas.removeEventListener('pointerdown', this.onCanvasPointerDown);
+    canvas.removeEventListener('wheel', this.onCanvasWheel);
+    window.removeEventListener('pointermove', this.onWindowPointerMove);
+    window.removeEventListener('pointerup', this.onWindowPointerUp);
+    window.removeEventListener('pointercancel', this.onWindowPointerUp);
     this.map.remove();
   }
 }
