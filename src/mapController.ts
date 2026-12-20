@@ -187,13 +187,31 @@ export class TerrainMapController {
     return normalizeBearing(this.map.getBearing());
   }
 
-  public setFlightCamera(lng: number, lat: number, bearingDeg: number): void {
+  public getZoom(): number {
+    return this.map.getZoom();
+  }
+
+  public getCenter(): { lat: number; lng: number } {
+    const c = this.map.getCenter();
+    return { lat: c.lat, lng: c.lng };
+  }
+
+  public setFlightCamera(lng: number, lat: number, bearingDeg: number, zoom?: number): void {
     // Never interrupt an active pointer press/drag or wheel zoom on the map canvas
     if (this.pointerDownOnMap || performance.now() < this.wheelPauseUntilMs) return;
-    this.map.jumpTo({
-      center: [lng, lat],
-      bearing: bearingDeg,
-    });
+    if (zoom !== undefined) {
+      this.targetZoom = zoom;
+      this.map.jumpTo({
+        center: [lng, lat],
+        bearing: bearingDeg,
+        zoom,
+      });
+    } else {
+      this.map.jumpTo({
+        center: [lng, lat],
+        bearing: bearingDeg,
+      });
+    }
   }
 
   public project(lng: number, lat: number): { x: number; y: number } {
