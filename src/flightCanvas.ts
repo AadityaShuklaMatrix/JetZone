@@ -43,17 +43,21 @@ export class FlightCanvasOverlay {
 
     if (!jet) return;
 
-    // 1. Subtle contrail behind the jet (airborne only)
+    // 1. Subtle contrail behind the jet (airborne only, brighter & wider when boosting)
     if (jet.flying && jet.trail.length > 2) {
+      const isBoosting = jet.boostPhase === 'boosting';
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       for (let i = 1; i < jet.trail.length; i++) {
         const p0 = project(jet.trail[i - 1].lng, jet.trail[i - 1].lat);
         const p1 = project(jet.trail[i].lng, jet.trail[i].lat);
-        const alpha = (i / jet.trail.length) * 0.42;
-        ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
-        ctx.lineWidth = 1.5 + (i / jet.trail.length) * 2.2;
+        const ratio = i / jet.trail.length;
+        const alpha = ratio * (isBoosting ? 0.68 : 0.42);
+        ctx.strokeStyle = isBoosting
+          ? `rgba(253, 186, 116, ${alpha.toFixed(3)})`
+          : `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = (isBoosting ? 2.4 : 1.5) + ratio * (isBoosting ? 3.4 : 2.2);
         ctx.beginPath();
         ctx.moveTo(p0.x, p0.y);
         ctx.lineTo(p1.x, p1.y);
@@ -86,16 +90,43 @@ export class FlightCanvasOverlay {
     ctx.rotate(screenAngleRad);
     ctx.scale(bankScaleX, 1);
 
-    // Exhaust glow only when flying
+    // Exhaust glow / afterburner cone when flying
     if (jet.flying) {
-      const glow = ctx.createRadialGradient(0, 20, 1, 0, 22, 11);
-      glow.addColorStop(0, 'rgba(56, 189, 248, 0.95)');
-      glow.addColorStop(0.5, 'rgba(251, 146, 60, 0.55)');
-      glow.addColorStop(1, 'rgba(251, 146, 60, 0)');
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(0, 21, 11, 0, Math.PI * 2);
-      ctx.fill();
+      if (jet.boostPhase === 'boosting') {
+        const pulse = 1 + Math.sin(performance.now() * 0.045) * 0.14;
+        const flameLen = 36 * pulse;
+        const flameGrad = ctx.createLinearGradient(0, 18, 0, 18 + flameLen);
+        flameGrad.addColorStop(0, 'rgba(224, 242, 254, 0.98)');
+        flameGrad.addColorStop(0.32, 'rgba(56, 189, 248, 0.92)');
+        flameGrad.addColorStop(0.68, 'rgba(249, 115, 22, 0.85)');
+        flameGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+
+        ctx.fillStyle = flameGrad;
+        ctx.beginPath();
+        ctx.moveTo(-4.5, 18);
+        ctx.lineTo(4.5, 18);
+        ctx.lineTo(0, 18 + flameLen);
+        ctx.closePath();
+        ctx.fill();
+
+        const halo = ctx.createRadialGradient(0, 22, 2, 0, 26, 20);
+        halo.addColorStop(0, 'rgba(251, 146, 60, 0.7)');
+        halo.addColorStop(1, 'rgba(251, 146, 60, 0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(0, 24, 20, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const glowRadius = jet.boostPhase === 'cooldown' ? 7 : 11;
+        const glow = ctx.createRadialGradient(0, 20, 1, 0, 22, glowRadius);
+        glow.addColorStop(0, 'rgba(56, 189, 248, 0.9)');
+        glow.addColorStop(0.5, 'rgba(251, 146, 60, 0.45)');
+        glow.addColorStop(1, 'rgba(251, 146, 60, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(0, 21, glowRadius, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     this.drawJetPath(ctx);

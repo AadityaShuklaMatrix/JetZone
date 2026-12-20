@@ -1,6 +1,7 @@
 import './style.css';
 import { TerrainMapController } from './mapController';
 import {
+  activateBoost,
   createParkedJet,
   JetState,
   shortestAngleDeltaDeg,
@@ -38,6 +39,7 @@ const btnZoomOut = document.getElementById('btn-zoom-out')!;
 const btnTakeoff = document.getElementById('btn-takeoff') as HTMLButtonElement;
 const steerRow = document.getElementById('steer-row')!;
 const btnBankLeft = document.getElementById('btn-bank-left')!;
+const btnBoost = document.getElementById('btn-boost') as HTMLButtonElement;
 const btnBankRight = document.getElementById('btn-bank-right')!;
 
 let jet: JetState | null = null;
@@ -192,6 +194,28 @@ function handleTakeOff(): void {
   recenterOnJet(13.2);
 }
 
+function handleBoost(): void {
+  if (!jet || !jet.flying) return;
+  activateBoost(jet);
+}
+
+function updateBoostButton(): void {
+  if (!jet || !jet.flying) return;
+  if (jet.boostPhase === 'boosting') {
+    btnBoost.textContent = `⚡ BOOST ${jet.boostTimerSec.toFixed(1)}s`;
+    btnBoost.className = 'boost-btn boosting';
+    btnBoost.disabled = true;
+  } else if (jet.boostPhase === 'cooldown') {
+    btnBoost.textContent = `⏳ COOLING ${jet.boostTimerSec.toFixed(1)}s`;
+    btnBoost.className = 'boost-btn cooldown';
+    btnBoost.disabled = true;
+  } else {
+    btnBoost.textContent = '⚡ BOOST (Space)';
+    btnBoost.className = 'boost-btn ready';
+    btnBoost.disabled = false;
+  }
+}
+
 // Populate fallback region buttons
 for (const region of FALLBACK_REGIONS) {
   const btn = document.createElement('button');
@@ -232,6 +256,11 @@ btnTakeoff.addEventListener('click', () => {
   btnTakeoff.blur();
 });
 
+btnBoost.addEventListener('click', () => {
+  handleBoost();
+  btnBoost.blur();
+});
+
 btnCenterJet.addEventListener('click', () => {
   recenterOnJet();
   (btnCenterJet as HTMLButtonElement).blur();
@@ -258,9 +287,13 @@ window.addEventListener('keydown', (e) => {
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
   const key = e.key.toLowerCase();
-  if (key === ' ' && !e.repeat && jet && !jet.flying) {
+  if (key === ' ' && !e.repeat && jet) {
     e.preventDefault();
-    handleTakeOff();
+    if (!jet.flying) {
+      handleTakeOff();
+    } else {
+      handleBoost();
+    }
   } else if (key === 'c' && !e.repeat) {
     recenterOnJet();
   } else if (key === 'v' && !e.repeat) {
@@ -328,10 +361,19 @@ function frame(nowMs: number): void {
 
     // 4. Update telemetry HUD
     const hdgRounded = Math.round(jet.headingDeg) % 360;
-    hudState.textContent = jet.flying ? 'AIRBORNE' : 'PARKED';
+    if (!jet.flying) {
+      hudState.textContent = 'PARKED';
+    } else if (jet.boostPhase === 'boosting') {
+      hudState.textContent = `BOOST ${Math.ceil(jet.boostTimerSec)}s`;
+    } else if (jet.boostPhase === 'cooldown') {
+      hudState.textContent = `COOLING ${Math.ceil(jet.boostTimerSec)}s`;
+    } else {
+      hudState.textContent = 'AIRBORNE';
+    }
     hudSpeed.textContent = `${Math.round(jet.speedKmh)} km/h`;
     hudHeading.textContent = `${hdgRounded}° ${cardinalLabel(hdgRounded)}`;
     compassArrow.style.transform = `rotate(${-cameraBearingDeg}deg)`;
+    updateBoostButton();
   }
 
   requestAnimationFrame(frame);

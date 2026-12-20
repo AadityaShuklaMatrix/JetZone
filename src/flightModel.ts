@@ -3,6 +3,8 @@ export interface TrailPoint {
   lng: number;
 }
 
+export type BoostPhase = 'ready' | 'boosting' | 'cooldown';
+
 export interface JetState {
   lat: number;
   lng: number;
@@ -14,12 +16,22 @@ export interface JetState {
   flying: boolean;
   /** Visual roll/bank angle in degrees (-25..+25) */
   bankDeg: number;
+  /** Boost state machine */
+  boostPhase: BoostPhase;
+  /** Remaining seconds in the current boost or cooldown phase */
+  boostTimerSec: number;
   /** Recent world positions for subtle wingtip/engine contrail */
   trail: TrailPoint[];
 }
 
 export const CRUISE_SPEED_KMH = 1000;
+export const BOOST_SPEED_KMH = CRUISE_SPEED_KMH * 3; // 3x speed (3,000 km/h)
+export const COOLDOWN_SPEED_KMH = 600;
+export const BOOST_DURATION_SEC = 15;
+export const BOOST_COOLDOWN_SEC = 5;
+
 export const CRUISE_TURN_RATE_DEG_PER_SEC = 75;
+export const BOOST_TURN_RATE_DEG_PER_SEC = 42;
 
 const METERS_PER_DEG_LAT = 111_320;
 const MAX_TRAIL_POINTS = 90;
@@ -41,6 +53,8 @@ export function createParkedJet(lat = 37.7749, lng = -122.4194, headingDeg = 0):
     speedKmh: 0,
     flying: false,
     bankDeg: 0,
+    boostPhase: 'ready',
+    boostTimerSec: 0,
     trail: [],
   };
 }
@@ -50,7 +64,16 @@ export function takeOffJet(jet: JetState): void {
   jet.flying = true;
   jet.speedKmh = CRUISE_SPEED_KMH;
   jet.bankDeg = 0;
+  jet.boostPhase = 'ready';
+  jet.boostTimerSec = 0;
   jet.trail = [{ lat: jet.lat, lng: jet.lng }];
+}
+
+export function activateBoost(jet: JetState): boolean {
+  if (!jet.flying || jet.boostPhase !== 'ready') return false;
+  jet.boostPhase = 'boosting';
+  jet.boostTimerSec = BOOST_DURATION_SEC;
+  return true;
 }
 
 /**
@@ -63,8 +86,38 @@ export function stepJet(jet: JetState, turnAxis: -1 | 0 | 1, dtSec: number): voi
   const dt = Math.min(0.05, Math.max(0, dtSec));
   if (dt === 0) return;
 
-  // Update heading
-  jet.headingDeg = wrapHeadingDeg(jet.headingDeg + turnAxis * CRUISE_TURN_RATE_DEG_PER_SEC * dt);
+  // Update boost / cooldown timers
+  if (jet.boostPhase === 'boosting') {
+    jet.boostTimerSec -= dt;
+    if (jet.boostTimerSec <= 0) {
+      jet.boostPhase = 'cooldown';
+      jet.boostTimerSec = BOOST_COOLDOWN_SEC;
+    }
+  } else if (jet.boostPhase === 'cooldown') {
+    jet.boostTimerSec -= dt;
+    if (jet.boostTimerSec <= 0) {
+      jet.boostPhase = 'ready';
+      jet.boostTimerSec = 0;
+    }
+  }
+
+  // Smoothly blend speed toward active phase target
+  const targetSpeedKmh =
+    jet.boostPhase === 'boosting'
+      ? BOOST_SPEED_KMH
+      : jet.boostPhase === 'cooldown'
+        ? COOLDOWN_SPEED_KMH
+        : CRUISE_SPEED_KMH;
+  const speedBlend = 1 - Math.exp(-6 * dt);
+  jet.speedKmh += (targetSpeedKmh - jet.speedKmh) * speedBlend;
+  if (Math.abs(targetSpeedKmh - jet.speedKmh) < 1) {
+    jet.speedKmh = targetSpeedKmh;
+  }
+
+  // Wider turns while boosting
+  const turnRate =
+    jet.boostPhase === 'boosting' ? BOOST_TURN_RATE_DEG_PER_SEC : CRUISE_TURN_RATE_DEG_PER_SEC;
+  jet.headingDeg = wrapHeadingDeg(jet.headingDeg + turnAxis * turnRate * dt);
 
   // Smooth visual bank roll (frame-rate independent)
   const targetBank = turnAxis * 24;
