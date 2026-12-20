@@ -126,6 +126,23 @@ body,
   border-color: rgba(148, 163, 184, 0.55);
 }
 
+.hud-btn.center-btn.following {
+  background: rgba(15, 23, 34, 0.86);
+  border-color: rgba(74, 222, 128, 0.45);
+  color: #bbf7d0;
+}
+
+.hud-btn.center-btn.free-cam {
+  background: rgba(217, 119, 6, 0.94);
+  border-color: rgba(253, 224, 71, 0.75);
+  color: #ffffff;
+}
+
+.center-icon {
+  font-size: 14px;
+  line-height: 1;
+}
+
 .compass-arrow {
   display: inline-block;
   font-size: 12px;
@@ -133,16 +150,23 @@ body,
 
 .hud-bottom-center {
   position: fixed;
-  bottom: 20px;
+  bottom: 14px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.steer-row {
   display: flex;
   gap: 14px;
 }
 
 .steer-btn {
-  padding: 12px 22px;
+  padding: 11px 22px;
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.05em;
@@ -168,22 +192,19 @@ body,
   transform: scale(0.96);
 }
 
-.hud-bottom-left {
-  position: fixed;
-  bottom: 14px;
-  left: 14px;
-  z-index: 10;
+.hint-bar {
   background: rgba(15, 23, 34, 0.78);
   color: #cbd5e1;
   backdrop-filter: blur(6px);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 8px;
-  padding: 6px 12px;
-  font-size: 12px;
+  padding: 5px 12px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 @media (max-width: 768px) {
-  .hud-bottom-left {
+  .hint-bar {
     display: none;
   }
   .telemetry {

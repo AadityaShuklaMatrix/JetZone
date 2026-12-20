@@ -9,6 +9,7 @@ export interface CameraSnapshot {
   zoom: number;
   bearing: number;
   mode: CameraOrientationMode;
+  following: boolean;
   loaded: boolean;
 }
 
@@ -23,34 +24,37 @@ export function normalizeBearing(deg: number): number {
 export class TerrainMapController {
   private map: MapLibreMap;
   private mode: CameraOrientationMode = 'nose-up';
+  private following = true;
   private loaded = false;
   private targetZoom: number;
+  private onFollowChange?: (following: boolean) => void;
 
   constructor(
     container: string | HTMLElement,
     initialCenter: [number, number] = [-122.4194, 37.7749],
-    initialZoom = 13.2
+    initialZoom = 13.2,
+    onFollowChange?: (following: boolean) => void
   ) {
     this.targetZoom = initialZoom;
+    this.onFollowChange = onFollowChange;
 
     this.map = new maplibregl.Map({
       container,
       style: OPENFREEMAP_LIBERTY_STYLE,
       center: initialCenter,
       zoom: initialZoom,
-      minZoom: 8,
+      minZoom: 3,
       maxZoom: 16.5,
       pitch: 0,
       maxPitch: 0,
       bearing: 0,
       attributionControl: false,
-      // Flight camera owns center & bearing; user owns zoom cleanly.
-      dragPan: false,
-      dragRotate: false,
+      // Keep full map navigation enabled; dragging unlocks follow mode automatically.
+      dragPan: true,
+      dragRotate: true,
       keyboard: false,
     });
 
-    this.map.touchZoomRotate.disableRotation();
     this.map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
     this.map.addControl(new maplibregl.ScaleControl({ maxWidth: 120, unit: 'metric' }), 'bottom-right');
 
@@ -59,9 +63,18 @@ export class TerrainMapController {
       this.loaded = true;
     });
 
-    // Keep targetZoom synced if the user scrolls or pinches to zoom
     this.map.on('zoom', () => {
       this.targetZoom = this.map.getZoom();
+    });
+
+    // As soon as the user drags or rotates the map manually, unlock camera follow
+    this.map.on('dragstart', () => {
+      this.setFollowing(false);
+    });
+    this.map.on('rotatestart', (e) => {
+      if (e.originalEvent) {
+        this.setFollowing(false);
+      }
     });
   }
 
@@ -102,22 +115,40 @@ export class TerrainMapController {
     );
   }
 
+  public isFollowing(): boolean {
+    return this.following;
+  }
+
+  public setFollowing(next: boolean): void {
+    if (this.following === next) return;
+    this.following = next;
+    this.onFollowChange?.(this.following);
+  }
+
   public getMode(): CameraOrientationMode {
     return this.mode;
   }
 
   public setMode(nextMode: CameraOrientationMode): void {
     this.mode = nextMode;
+    if (!this.following && nextMode === 'north-up') {
+      this.map.easeTo({ bearing: 0, duration: 240 });
+    }
   }
 
   public toggleMode(): CameraOrientationMode {
-    this.mode = this.mode === 'nose-up' ? 'north-up' : 'nose-up';
-    return this.mode;
+    const next = this.mode === 'nose-up' ? 'north-up' : 'nose-up';
+    this.setMode(next);
+    return next;
   }
 
   public zoomBy(delta: number): void {
-    this.targetZoom = Math.max(8, Math.min(16.5, this.targetZoom + delta));
+    this.targetZoom = Math.max(3, Math.min(16.5, this.targetZoom + delta));
     this.map.setZoom(this.targetZoom);
+  }
+
+  public getBearing(): number {
+    return normalizeBearing(this.map.getBearing());
   }
 
   public setFlightCamera(lng: number, lat: number, bearingDeg: number): void {
@@ -140,6 +171,7 @@ export class TerrainMapController {
       zoom: this.map.getZoom(),
       bearing: normalizeBearing(this.map.getBearing()),
       mode: this.mode,
+      following: this.following,
       loaded: this.loaded,
     };
   }

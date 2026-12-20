@@ -21,6 +21,10 @@
     </div>
 
     <div class="hud-top-right">
+      <button id="btn-center-jet" class="hud-btn center-btn following" title="Center camera on your jet (C)">
+        <span class="center-icon">◎</span>
+        <span id="center-label">Locked on Jet</span>
+      </button>
       <button id="btn-orientation" class="hud-btn primary" title="Switch between Nose-Up and North-Up view (V)">
         <span id="compass-arrow" class="compass-arrow">▲</span>
         <span id="orientation-label">Nose-Up</span>
@@ -32,12 +36,11 @@
     </div>
 
     <div class="hud-bottom-center">
-      <button id="btn-bank-left" class="steer-btn" title="Bank Left (A / ←)">◀ BANK LEFT</button>
-      <button id="btn-bank-right" class="steer-btn" title="Bank Right (D / →)">BANK RIGHT ▶</button>
-    </div>
-
-    <div class="hud-bottom-left">
-      <span class="hint">A / D or ← / →: Steer • V: Nose-Up / North-Up • Scroll or + / -: Zoom</span>
+      <div class="steer-row">
+        <button id="btn-bank-left" class="steer-btn" title="Bank Left (A / ←)">◀ BANK LEFT</button>
+        <button id="btn-bank-right" class="steer-btn" title="Bank Right (D / →)">BANK RIGHT ▶</button>
+      </div>
+      <div class="hint-bar">Drag: Explore Map • C: Center on Jet • A / D or ← / →: Steer • V: Nose-Up / North-Up • Scroll: Zoom</div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>
