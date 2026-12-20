@@ -181,6 +181,22 @@ body,
   letter-spacing: 0.04em;
 }
 
+.online-badge {
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(148, 163, 184, 0.22);
+  color: #cbd5e1;
+  padding: 2px 7px;
+  border-radius: 999px;
+  letter-spacing: 0.05em;
+}
+
+.online-badge.live {
+  background: rgba(16, 185, 129, 0.24);
+  color: #6ee7b7;
+  border: 1px solid rgba(52, 211, 153, 0.45);
+}
+
 .telemetry {
   display: flex;
   flex-wrap: wrap;
@@ -260,6 +276,16 @@ body,
   background: rgba(217, 119, 6, 0.94);
   border-color: rgba(253, 224, 71, 0.75);
   color: #ffffff;
+}
+
+.hud-btn.wingman-btn {
+  background: rgba(30, 58, 138, 0.88);
+  border-color: rgba(96, 165, 250, 0.55);
+  color: #dbeafe;
+}
+
+.hud-btn.wingman-btn:hover {
+  background: rgba(37, 99, 235, 0.92);
 }
 
 .center-icon {

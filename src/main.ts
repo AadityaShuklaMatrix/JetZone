@@ -2,7 +2,9 @@ import './style.css';
 import { TerrainMapController } from './mapController';
 import {
   activateBoost,
+  BOOST_TURN_RATE_DEG_PER_SEC,
   createParkedJet,
+  CRUISE_TURN_RATE_DEG_PER_SEC,
   JetState,
   setJetWaypoint,
   shortestAngleDeltaDeg,
@@ -11,22 +13,61 @@ import {
   wrapHeadingDeg,
 } from './flightModel';
 import { FlightInput } from './flightInput';
-import { FlightCanvasOverlay, ScreenPoint } from './flightCanvas';
+import { FlightCanvasOverlay, RenderJetItem, ScreenPoint } from './flightCanvas';
 import {
   buildMapSnappedTerritory,
   FALLBACK_REGIONS,
   TerritoryRegion,
 } from './territoryRegion';
-import { createGunState, stepGun } from './weapons';
+import {
+  advanceCoords,
+  Bullet,
+  createGunState,
+  createRemoteBullet,
+  GunState,
+  stepBullets,
+  stepGun,
+} from './weapons';
+import { MultiplayerClient } from './multiplayerClient';
+import type { NetJetState, NetTerritory } from './netProtocol';
+
+interface LocalJet {
+  id: string;
+  label: string;
+  jet: JetState;
+  gun: GunState;
+  lastSentMs: number;
+  lastSentTurnAxis: -1 | 0 | 1;
+  lastSentFlying: boolean;
+  lastSentBoostPhase: string;
+  lastSentWaypointKey: string;
+}
+
+interface RemoteJet {
+  id: string;
+  ownerId: string;
+  ownerCallsign: string;
+  label: string;
+  jet: JetState;
+  targetLat: number;
+  targetLng: number;
+  targetHeadingDeg: number;
+  targetSpeedKmh: number;
+  turnRateDegPerSec: number;
+  muzzleFlashSec: number;
+  lastPacketMs: number;
+}
 
 const spawnModal = document.getElementById('spawn-modal')!;
 const btnUseGps = document.getElementById('btn-use-gps') as HTMLButtonElement;
 const gpsStatus = document.getElementById('gps-status')!;
 const regionGrid = document.getElementById('region-grid')!;
 
+const hudOnline = document.getElementById('hud-online')!;
+const hudPilot = document.getElementById('hud-pilot')!;
+const hudJet = document.getElementById('hud-jet')!;
 const hudState = document.getElementById('hud-state')!;
 const hudBase = document.getElementById('hud-base')!;
-const hudArea = document.getElementById('hud-area')!;
 const hudSpeed = document.getElementById('hud-speed')!;
 const hudHeading = document.getElementById('hud-heading')!;
 const hudAmmo = document.getElementById('hud-ammo')!;
@@ -36,6 +77,7 @@ const centerLabel = document.getElementById('center-label')!;
 const btnOrientation = document.getElementById('btn-orientation')!;
 const orientationLabel = document.getElementById('orientation-label')!;
 const compassArrow = document.getElementById('compass-arrow')!;
+const btnAddWingman = document.getElementById('btn-add-wingman') as HTMLButtonElement;
 const btnZoomIn = document.getElementById('btn-zoom-in')!;
 const btnZoomOut = document.getElementById('btn-zoom-out')!;
 
@@ -46,13 +88,40 @@ const btnFire = document.getElementById('btn-fire') as HTMLButtonElement;
 const btnBoost = document.getElementById('btn-boost') as HTMLButtonElement;
 const btnBankRight = document.getElementById('btn-bank-right')!;
 
-let jet: JetState | null = null;
-const gun = createGunState();
+const ownedJets: LocalJet[] = [];
+let mainJetId: string | null = null;
+let targetingJetId: string | null = null;
+let nextLocalJetNum = 1;
+
+const remoteTerritories = new Map<string, NetTerritory>();
+const remoteJets = new Map<string, RemoteJet>();
+const remoteBullets: Bullet[] = [];
+
 let homeTerritory: TerritoryRegion | null = null;
-let jetSelected = false;
 let cursorScreen: ScreenPoint | null = null;
 let cursorWorld: { lat: number; lng: number } | null = null;
 let pointerDownPos: ScreenPoint | null = null;
+let lastJetClickId: string | null = null;
+let lastJetClickMs = 0;
+
+function getMainLocalJet(): LocalJet | null {
+  if (!mainJetId) return ownedJets[0] ?? null;
+  return ownedJets.find((j) => j.id === mainJetId) ?? ownedJets[0] ?? null;
+}
+
+function updateOnlineBadge(): void {
+  if (!mp.isConnected()) {
+    hudOnline.textContent = 'OFFLINE';
+    hudOnline.classList.remove('live');
+    return;
+  }
+  const remotePlayers = new Set<string>();
+  for (const t of remoteTerritories.values()) remotePlayers.add(t.ownerId);
+  for (const rj of remoteJets.values()) remotePlayers.add(rj.ownerId);
+  const totalOnline = remotePlayers.size + (homeTerritory ? 1 : 0);
+  hudOnline.textContent = totalOnline > 0 ? `LIVE • ${totalOnline} ONLINE` : 'CONNECTED';
+  hudOnline.classList.add('live');
+}
 
 function updateCenterButton(following: boolean): void {
   if (following) {
@@ -78,6 +147,111 @@ const overlay = new FlightCanvasOverlay(document.getElementById('flight-canvas')
 flightInput.bindSteerButton(btnBankLeft, -1);
 flightInput.bindSteerButton(btnBankRight, 1);
 flightInput.bindFireButton(btnFire);
+
+function upsertRemoteJet(net: NetJetState): void {
+  const existing = remoteJets.get(net.id);
+  const now = performance.now();
+
+  if (!existing) {
+    const jet = createParkedJet(net.lat, net.lng, net.headingDeg);
+    jet.flying = net.flying;
+    jet.speedKmh = net.speedKmh;
+    jet.boostPhase = net.boostPhase;
+    jet.boostTimerSec = net.boostTimerSec;
+    jet.waypoint = net.waypoint;
+    if (jet.flying) {
+      jet.trail = [{ lat: net.lat, lng: net.lng }];
+    }
+    remoteJets.set(net.id, {
+      id: net.id,
+      ownerId: net.ownerId,
+      ownerCallsign: net.ownerCallsign,
+      label: `${net.ownerCallsign} • ${net.label}`,
+      jet,
+      targetLat: net.lat,
+      targetLng: net.lng,
+      targetHeadingDeg: net.headingDeg,
+      targetSpeedKmh: net.speedKmh,
+      turnRateDegPerSec: net.turnRateDegPerSec,
+      muzzleFlashSec: 0,
+      lastPacketMs: now,
+    });
+    return;
+  }
+
+  // If transitioning from parked to airborne, initialize trail cleanly
+  if (!existing.jet.flying && net.flying) {
+    existing.jet.trail = [{ lat: net.lat, lng: net.lng }];
+  }
+  existing.ownerCallsign = net.ownerCallsign;
+  existing.label = `${net.ownerCallsign} • ${net.label}`;
+  existing.jet.flying = net.flying;
+  existing.jet.boostPhase = net.boostPhase;
+  existing.jet.boostTimerSec = net.boostTimerSec;
+  existing.jet.waypoint = net.waypoint;
+  existing.targetLat = net.lat;
+  existing.targetLng = net.lng;
+  existing.targetHeadingDeg = net.headingDeg;
+  existing.targetSpeedKmh = net.speedKmh;
+  existing.turnRateDegPerSec = net.turnRateDegPerSec;
+  existing.lastPacketMs = now;
+
+  // Snap immediately if far away (e.g. initial teleport), otherwise smooth-blend
+  if (approxDistanceKm(existing.jet.lat, existing.jet.lng, net.lat, net.lng) > 2.5) {
+    existing.jet.lat = net.lat;
+    existing.jet.lng = net.lng;
+    existing.jet.headingDeg = net.headingDeg;
+    existing.jet.speedKmh = net.speedKmh;
+  }
+}
+
+const mp = new MultiplayerClient({
+  onWelcome: (msg) => {
+    hudPilot.textContent = msg.callsign;
+    remoteTerritories.clear();
+    remoteJets.clear();
+    for (const t of msg.territories) {
+      remoteTerritories.set(t.ownerId, t);
+    }
+    for (const j of msg.jets) {
+      upsertRemoteJet(j);
+    }
+    mapController.renderRemoteTerritories(Array.from(remoteTerritories.values()));
+    updateOnlineBadge();
+  },
+  onPlayerJoined: (msg) => {
+    remoteTerritories.set(msg.playerId, msg.territory);
+    for (const j of msg.jets) {
+      upsertRemoteJet(j);
+    }
+    mapController.renderRemoteTerritories(Array.from(remoteTerritories.values()));
+    updateOnlineBadge();
+  },
+  onJetState: (jet) => {
+    upsertRemoteJet(jet);
+    updateOnlineBadge();
+  },
+  onShotFired: (shot) => {
+    remoteBullets.push(createRemoteBullet(shot.lat, shot.lng, shot.headingDeg, shot.speedKmh));
+    const rj = remoteJets.get(shot.jetId);
+    if (rj) {
+      rj.muzzleFlashSec = 0.06;
+    }
+  },
+  onPlayerLeft: (playerId) => {
+    remoteTerritories.delete(playerId);
+    for (const [jetId, rj] of remoteJets) {
+      if (rj.ownerId === playerId) {
+        remoteJets.delete(jetId);
+      }
+    }
+    mapController.renderRemoteTerritories(Array.from(remoteTerritories.values()));
+    updateOnlineBadge();
+  },
+  onStatusChange: () => {
+    updateOnlineBadge();
+  },
+});
 
 interface RecenterAnimation {
   startLat: number;
@@ -113,6 +287,43 @@ function cardinalLabel(deg: number): string {
   return dirs[Math.round(deg / 45) % 8];
 }
 
+function waypointKey(jet: JetState): string {
+  if (!jet.waypoint) return '';
+  return `${jet.waypoint.lat.toFixed(4)},${jet.waypoint.lng.toFixed(4)},${jet.waypoint.phase}`;
+}
+
+function serializeLocalJet(
+  local: LocalJet,
+  turnRateDegPerSec: number
+): Omit<NetJetState, 'ownerId' | 'ownerCallsign'> {
+  return {
+    id: local.id,
+    label: local.label,
+    lat: local.jet.lat,
+    lng: local.jet.lng,
+    headingDeg: local.jet.headingDeg,
+    speedKmh: local.jet.speedKmh,
+    turnRateDegPerSec,
+    flying: local.jet.flying,
+    boostPhase: local.jet.boostPhase,
+    boostTimerSec: local.jet.boostTimerSec,
+    waypoint: local.jet.waypoint ? { ...local.jet.waypoint } : null,
+    timestampMs: Date.now(),
+  };
+}
+
+function sendLocalJetSnapshot(local: LocalJet, turnAxis: -1 | 0 | 1): void {
+  const rate =
+    local.jet.boostPhase === 'boosting' ? BOOST_TURN_RATE_DEG_PER_SEC : CRUISE_TURN_RATE_DEG_PER_SEC;
+  const turnRate = local.jet.flying ? turnAxis * rate : 0;
+  mp.sendJetUpdate(serializeLocalJet(local, turnRate));
+  local.lastSentMs = performance.now();
+  local.lastSentTurnAxis = turnAxis;
+  local.lastSentFlying = local.jet.flying;
+  local.lastSentBoostPhase = local.jet.boostPhase;
+  local.lastSentWaypointKey = waypointKey(local.jet);
+}
+
 function updateOrientationButton(): void {
   const mode = mapController.getMode();
   if (mode === 'nose-up') {
@@ -125,12 +336,18 @@ function updateOrientationButton(): void {
 }
 
 function updateFlightControlsUI(): void {
-  if (!jet) {
+  const main = getMainLocalJet();
+  if (!main) {
     btnTakeoff.classList.add('hidden');
     steerRow.classList.add('hidden');
+    btnAddWingman.classList.add('hidden');
     return;
   }
-  if (jet.flying) {
+  btnAddWingman.classList.remove('hidden');
+  btnAddWingman.disabled = ownedJets.length >= 4;
+  btnAddWingman.textContent = ownedJets.length >= 4 ? 'Fleet Full (4)' : `＋ Add Wingman (${ownedJets.length}/4)`;
+
+  if (main.jet.flying) {
     btnTakeoff.classList.add('hidden');
     steerRow.classList.remove('hidden');
   } else {
@@ -140,7 +357,9 @@ function updateFlightControlsUI(): void {
 }
 
 function recenterOnJet(preferredZoom?: number): void {
-  if (!jet) return;
+  const main = getMainLocalJet();
+  if (!main) return;
+  const jet = main.jet;
   const center = mapController.getCenter();
   const startZoom = mapController.getZoom();
   const startBearing = mapController.getBearing();
@@ -151,7 +370,7 @@ function recenterOnJet(preferredZoom?: number): void {
     return;
   }
 
-  const endZoom = preferredZoom ?? (startZoom < 11.5 ? 13.0 : startZoom);
+  const endZoom = preferredZoom ?? (startZoom < 11.5 ? 12.8 : startZoom);
   const rawDip = Math.min(2.8, Math.max(1.2, Math.log2(distKm + 2) * 0.45));
   const minPeakZoom = 4.0;
   const midZoom = (startZoom + endZoom) * 0.5;
@@ -173,61 +392,154 @@ function recenterOnJet(preferredZoom?: number): void {
   mapController.setFollowing(true);
 }
 
+/**
+ * If another connected player already owns a base right at (lat, lng),
+ * offset our base ~6.5 km away so both territories sit cleanly side-by-side.
+ */
+function pickNonOverlappingBaseCoords(lat: number, lng: number): { lat: number; lng: number } {
+  const existing = Array.from(remoteTerritories.values());
+  const isClear = (cLat: number, cLng: number): boolean =>
+    existing.every((t) => approxDistanceKm(cLat, cLng, t.centerLat, t.centerLng) >= 6.0);
+
+  if (isClear(lat, lng)) return { lat, lng };
+
+  const bearings = [90, 45, 135, 270, 0, 180, 315, 225];
+  for (const distKm of [6.5, 11.5]) {
+    for (const deg of bearings) {
+      const candidate = advanceCoords(lat, lng, deg, distKm * 1000);
+      if (isClear(candidate.lat, candidate.lng)) {
+        return candidate;
+      }
+    }
+  }
+  return advanceCoords(lat, lng, 90, 7000);
+}
+
+function createOwnedJetAt(lat: number, lng: number, headingDeg = 0): LocalJet {
+  const num = nextLocalJetNum++;
+  const ownerPrefix = mp.playerId || `local-${Math.floor(Math.random() * 1000)}`;
+  const local: LocalJet = {
+    id: `${ownerPrefix}-j${num}`,
+    label: `J${num}`,
+    jet: createParkedJet(lat, lng, headingDeg),
+    gun: createGunState(),
+    lastSentMs: 0,
+    lastSentTurnAxis: 0,
+    lastSentFlying: false,
+    lastSentBoostPhase: 'ready',
+    lastSentWaypointKey: '',
+  };
+  ownedJets.push(local);
+  return local;
+}
+
 async function establishHomeBase(lat: number, lng: number, label: string): Promise<void> {
   gpsStatus.textContent = 'Mapping natural borders from roads & rivers…';
   btnUseGps.disabled = true;
 
+  const baseCoords = pickNonOverlappingBaseCoords(lat, lng);
+
   // Move map to the chosen geo-marker at zoom 11.8 so surrounding roads/rivers/coastlines load
   mapController.setFollowing(false);
-  mapController.jumpToLocation(lng, lat, 11.8, 0);
+  mapController.jumpToLocation(baseCoords.lng, baseCoords.lat, 11.8, 0);
   await mapController.waitUntilIdle(1800);
 
   // Carve map-snapped territory (~24–26 km², hard cap <= 30.5 km²)
-  homeTerritory = buildMapSnappedTerritory(mapController.getMapInstance(), lat, lng, label);
+  homeTerritory = buildMapSnappedTerritory(
+    mapController.getMapInstance(),
+    baseCoords.lat,
+    baseCoords.lng,
+    label
+  );
   mapController.renderTerritory(homeTerritory);
 
-  // Park jet inside the home territory
-  jet = createParkedJet(homeTerritory.centerLat, homeTerritory.centerLng, 0);
+  // Park primary jet inside the home territory
+  ownedJets.length = 0;
+  nextLocalJetNum = 1;
+  const firstJet = createOwnedJetAt(homeTerritory.centerLat, homeTerritory.centerLng, 0);
+  mainJetId = firstJet.id;
   cameraBearingDeg = 0;
   mapController.setFollowing(true);
 
+  // Announce our territory & jet to all connected tabs
+  mp.sendJoin(
+    mp.callsign,
+    {
+      name: homeTerritory.name,
+      centerLat: homeTerritory.centerLat,
+      centerLng: homeTerritory.centerLng,
+      areaKm2: homeTerritory.areaKm2,
+      ring: homeTerritory.ring,
+    },
+    [serializeLocalJet(firstJet, 0)]
+  );
+
   spawnModal.classList.add('hidden');
-  hudBase.textContent = homeTerritory.name;
-  hudArea.textContent = `${homeTerritory.areaKm2.toFixed(1)} km²`;
+  hudPilot.textContent = mp.callsign;
+  hudBase.textContent = `${homeTerritory.name} (${homeTerritory.areaKm2.toFixed(1)} km²)`;
   updateFlightControlsUI();
+  updateOnlineBadge();
+}
+
+function handleAddWingman(): void {
+  if (!homeTerritory || ownedJets.length >= 4) return;
+  const idx = ownedJets.length;
+  // Offset parked wingman ~0.8 km from base center so it is easy to click separately
+  const offset = advanceCoords(
+    homeTerritory.centerLat,
+    homeTerritory.centerLng,
+    idx * 95 + 35,
+    800
+  );
+  const wingman = createOwnedJetAt(offset.lat, offset.lng, 0);
+  sendLocalJetSnapshot(wingman, 0);
+  updateFlightControlsUI();
+}
+
+function selectMainJet(local: LocalJet): void {
+  mainJetId = local.id;
+  updateFlightControlsUI();
+  if (mapController.isFollowing()) {
+    recenterOnJet();
+  }
 }
 
 function handleTakeOff(): void {
-  if (!jet || jet.flying) return;
-  takeOffJet(jet);
+  const main = getMainLocalJet();
+  if (!main || main.jet.flying) return;
+  takeOffJet(main.jet);
+  sendLocalJetSnapshot(main, 0);
   updateFlightControlsUI();
-  recenterOnJet(13.2);
+  recenterOnJet(12.8);
 }
 
 function handleBoost(): void {
-  if (!jet || !jet.flying) return;
-  activateBoost(jet);
+  const main = getMainLocalJet();
+  if (!main || !main.jet.flying) return;
+  if (activateBoost(main.jet)) {
+    sendLocalJetSnapshot(main, flightInput.getTurnAxis());
+  }
 }
 
-function updateFireButton(): void {
-  if (!jet || !jet.flying) return;
-  if (gun.ammo === 0) {
-    btnFire.textContent = `⏳ REFILL ${Math.ceil(gun.refillTimerSec)}s`;
+function updateFireButton(main: LocalJet): void {
+  if (!main.jet.flying) return;
+  if (main.gun.ammo === 0) {
+    btnFire.textContent = `⏳ REFILL ${Math.ceil(main.gun.refillTimerSec)}s`;
     btnFire.classList.add('empty');
   } else {
-    btnFire.textContent = `🔫 FIRE (F) ${gun.ammo}`;
+    btnFire.textContent = `🔫 FIRE (F) ${main.gun.ammo}`;
     btnFire.classList.remove('empty');
   }
 }
 
-function updateBoostButton(): void {
-  if (!jet || !jet.flying) return;
-  if (jet.boostPhase === 'boosting') {
-    btnBoost.textContent = `⚡ BOOST ${jet.boostTimerSec.toFixed(1)}s`;
+function updateBoostButton(main: LocalJet): void {
+  if (!main.jet.flying) return;
+  if (main.jet.boostPhase === 'boosting') {
+    btnBoost.textContent = `⚡ BOOST ${main.jet.boostTimerSec.toFixed(1)}s`;
     btnBoost.className = 'boost-btn boosting';
     btnBoost.disabled = true;
-  } else if (jet.boostPhase === 'cooldown') {
-    btnBoost.textContent = `⏳ COOLING ${jet.boostTimerSec.toFixed(1)}s`;
+  } else if (main.jet.boostPhase === 'cooldown') {
+    btnBoost.textContent = `⏳ COOLING ${main.jet.boostTimerSec.toFixed(1)}s`;
     btnBoost.className = 'boost-btn cooldown';
     btnBoost.disabled = true;
   } else {
@@ -282,6 +594,11 @@ btnBoost.addEventListener('click', () => {
   btnBoost.blur();
 });
 
+btnAddWingman.addEventListener('click', () => {
+  handleAddWingman();
+  btnAddWingman.blur();
+});
+
 btnCenterJet.addEventListener('click', () => {
   recenterOnJet();
   (btnCenterJet as HTMLButtonElement).blur();
@@ -303,21 +620,35 @@ btnZoomOut.addEventListener('click', () => {
   (btnZoomOut as HTMLButtonElement).blur();
 });
 
-// Click aircraft to select -> live line to cursor -> click anywhere on map to lock destination
+// Fleet click controls:
+// - Single-click another owned jet -> switches it to your main aircraft
+// - Double-click any owned jet (or single-click your already-main jet) -> live cursor line to lock destination & 5 km orbit
 const mapCanvas = mapController.getCanvas();
 
+function findOwnedJetAtScreen(x: number, y: number): LocalJet | null {
+  let closest: LocalJet | null = null;
+  let bestDist = 34;
+  for (const local of ownedJets) {
+    const p = mapController.project(local.jet.lng, local.jet.lat);
+    const d = Math.hypot(x - p.x, y - p.y);
+    if (d <= bestDist) {
+      bestDist = d;
+      closest = local;
+    }
+  }
+  return closest;
+}
+
 function updateCanvasCursor(x: number, y: number): void {
-  if (!jet) {
+  if (ownedJets.length === 0) {
     mapCanvas.style.cursor = '';
     return;
   }
-  if (jetSelected) {
+  if (targetingJetId) {
     mapCanvas.style.cursor = 'crosshair';
     return;
   }
-  const jetPos = mapController.project(jet.lng, jet.lat);
-  const hitDist = Math.hypot(x - jetPos.x, y - jetPos.y);
-  mapCanvas.style.cursor = hitDist <= 32 ? 'pointer' : '';
+  mapCanvas.style.cursor = findOwnedJetAtScreen(x, y) ? 'pointer' : '';
 }
 
 mapCanvas.addEventListener('pointermove', (e) => {
@@ -337,14 +668,34 @@ mapCanvas.addEventListener('pointerleave', () => {
 mapCanvas.addEventListener('pointerdown', (e) => {
   if (e.button === 0) {
     pointerDownPos = { x: e.clientX, y: e.clientY };
-  } else if (e.button === 2 && jetSelected) {
-    jetSelected = false;
+  } else if (e.button === 2 && targetingJetId) {
+    targetingJetId = null;
     mapCanvas.style.cursor = '';
   }
 });
 
+// Prevent MapLibre double-click zoom when double-clicking on one of your own aircraft
+mapCanvas.addEventListener(
+  'dblclick',
+  (e) => {
+    const rect = mapCanvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const hit = findOwnedJetAtScreen(x, y);
+    if (hit) {
+      e.preventDefault();
+      e.stopPropagation();
+      targetingJetId = hit.id;
+      cursorScreen = { x, y };
+      cursorWorld = mapController.unproject(x, y);
+      updateCanvasCursor(x, y);
+    }
+  },
+  true
+);
+
 mapCanvas.addEventListener('pointerup', (e) => {
-  if (e.button !== 0 || !pointerDownPos || !jet) {
+  if (e.button !== 0 || !pointerDownPos || ownedJets.length === 0) {
     pointerDownPos = null;
     return;
   }
@@ -357,27 +708,47 @@ mapCanvas.addEventListener('pointerup', (e) => {
   const rect = mapCanvas.getBoundingClientRect();
   const x = e.clientX - rect.left;
   const y = e.clientY - rect.top;
-  const jetPos = mapController.project(jet.lng, jet.lat);
-  const hitJet = Math.hypot(x - jetPos.x, y - jetPos.y) <= 32;
+  const hit = findOwnedJetAtScreen(x, y);
 
-  if (hitJet) {
-    jetSelected = !jetSelected;
-    if (jetSelected) {
+  if (hit) {
+    const now = performance.now();
+    const isDoubleClick = lastJetClickId === hit.id && now - lastJetClickMs < 360;
+    lastJetClickId = hit.id;
+    lastJetClickMs = now;
+
+    if (isDoubleClick) {
+      // Double-click any owned jet -> open destination-lock targeting line for that jet
+      targetingJetId = hit.id;
       cursorScreen = { x, y };
       cursorWorld = mapController.unproject(x, y);
+    } else if (hit.id !== mainJetId) {
+      // Single-click another owned jet -> make it your main aircraft
+      targetingJetId = null;
+      selectMainJet(hit);
+    } else {
+      // Single-click your already-main jet -> toggle destination-lock targeting line
+      targetingJetId = targetingJetId === hit.id ? null : hit.id;
+      if (targetingJetId) {
+        cursorScreen = { x, y };
+        cursorWorld = mapController.unproject(x, y);
+      }
     }
     updateCanvasCursor(x, y);
     return;
   }
 
-  if (jetSelected) {
-    const dest = mapController.unproject(x, y);
-    const wasParked = !jet.flying;
-    setJetWaypoint(jet, dest.lat, dest.lng, 5);
-    jetSelected = false;
-    if (wasParked) {
-      updateFlightControlsUI();
+  if (targetingJetId) {
+    const targetLocal = ownedJets.find((j) => j.id === targetingJetId);
+    if (targetLocal) {
+      const dest = mapController.unproject(x, y);
+      const wasParked = !targetLocal.jet.flying;
+      setJetWaypoint(targetLocal.jet, dest.lat, dest.lng, 5);
+      sendLocalJetSnapshot(targetLocal, 0);
+      if (wasParked && targetLocal.id === mainJetId) {
+        updateFlightControlsUI();
+      }
     }
+    targetingJetId = null;
     updateCanvasCursor(x, y);
   }
 });
@@ -387,12 +758,13 @@ window.addEventListener('keydown', (e) => {
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
   const key = e.key.toLowerCase();
-  if (key === 'escape' && jetSelected) {
-    jetSelected = false;
+  const main = getMainLocalJet();
+  if (key === 'escape' && targetingJetId) {
+    targetingJetId = null;
     mapCanvas.style.cursor = '';
-  } else if (key === ' ' && !e.repeat && jet) {
+  } else if (key === ' ' && !e.repeat && main) {
     e.preventDefault();
-    if (!jet.flying) {
+    if (!main.jet.flying) {
       handleTakeOff();
     } else {
       handleBoost();
@@ -409,19 +781,113 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+function stepRemoteJets(dt: number): void {
+  for (const rj of remoteJets.values()) {
+    rj.muzzleFlashSec = Math.max(0, rj.muzzleFlashSec - dt);
+
+    const jet = rj.jet;
+    if (!jet.flying) {
+      jet.lat = rj.targetLat;
+      jet.lng = rj.targetLng;
+      jet.headingDeg = rj.targetHeadingDeg;
+      jet.speedKmh = 0;
+      jet.bankDeg = 0;
+      continue;
+    }
+
+    // Advance the dead-reckoned target forward using its latest speed & turn rate
+    if (rj.turnRateDegPerSec !== 0) {
+      rj.targetHeadingDeg = wrapHeadingDeg(rj.targetHeadingDeg + rj.turnRateDegPerSec * dt);
+    }
+    const targetStepMeters = ((rj.targetSpeedKmh * 1000) / 3600) * dt;
+    const nextTarget = advanceCoords(
+      rj.targetLat,
+      rj.targetLng,
+      rj.targetHeadingDeg,
+      targetStepMeters
+    );
+    rj.targetLat = nextTarget.lat;
+    rj.targetLng = nextTarget.lng;
+
+    // Smoothly blend rendered remote jet toward dead-reckoned target
+    const blend = 1 - Math.exp(-10 * dt);
+    const headingDelta = shortestAngleDeltaDeg(jet.headingDeg, rj.targetHeadingDeg);
+    jet.headingDeg = wrapHeadingDeg(jet.headingDeg + headingDelta * blend);
+    jet.speedKmh += (rj.targetSpeedKmh - jet.speedKmh) * blend;
+
+    const targetBank = Math.max(-24, Math.min(24, (rj.turnRateDegPerSec / 75) * 24));
+    jet.bankDeg += (targetBank - jet.bankDeg) * (1 - Math.exp(-12 * dt));
+
+    jet.lat += (rj.targetLat - jet.lat) * blend;
+    let lngDiff = shortestLngDelta(jet.lng, rj.targetLng);
+    jet.lng += lngDiff * blend;
+    if (jet.lng > 180) jet.lng -= 360;
+    if (jet.lng < -180) jet.lng += 360;
+
+    jet.trail.push({ lat: jet.lat, lng: jet.lng });
+    if (jet.trail.length > 90) {
+      jet.trail.shift();
+    }
+  }
+}
+
 let lastFrameMs = performance.now();
 
 function frame(nowMs: number): void {
   const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
   lastFrameMs = nowMs;
 
-  if (jet) {
-    // 1. Step jet physics and guns
-    const turnAxis = flightInput.getTurnAxis();
-    stepJet(jet, turnAxis, dt);
-    stepGun(gun, jet, flightInput.isFiring(), dt);
+  // 1. Step all local owned jets (main responds to manual controls; others follow waypoints)
+  const turnAxis = flightInput.getTurnAxis();
+  const firing = flightInput.isFiring();
+  const allBullets: Bullet[] = [];
 
-    // 2. Camera follows jet when locked; stays free when exploring map
+  for (const local of ownedJets) {
+    const isMain = local.id === mainJetId;
+    const localTurn: -1 | 0 | 1 = isMain ? turnAxis : 0;
+    stepJet(local.jet, localTurn, dt);
+
+    const firedBullet = stepGun(local.gun, local.jet, isMain && firing, dt);
+    if (firedBullet) {
+      mp.sendShotFired({
+        jetId: local.id,
+        lat: firedBullet.lat,
+        lng: firedBullet.lng,
+        headingDeg: firedBullet.headingDeg,
+        speedKmh: firedBullet.speedKmh,
+        timestampMs: Date.now(),
+      });
+    }
+    for (const b of local.gun.bullets) {
+      allBullets.push(b);
+    }
+
+    // Event-driven + 5 Hz kinematic sync while airborne
+    const wpKey = waypointKey(local.jet);
+    const stateChanged =
+      localTurn !== local.lastSentTurnAxis ||
+      local.jet.flying !== local.lastSentFlying ||
+      local.jet.boostPhase !== local.lastSentBoostPhase ||
+      wpKey !== local.lastSentWaypointKey;
+    const heartbeatDue = local.jet.flying && nowMs - local.lastSentMs >= 200;
+
+    if (stateChanged || heartbeatDue) {
+      sendLocalJetSnapshot(local, localTurn);
+    }
+  }
+
+  // 2. Step remote jets & remote bullets
+  stepRemoteJets(dt);
+  stepBullets(remoteBullets, dt);
+  for (const b of remoteBullets) {
+    allBullets.push(b);
+  }
+
+  const main = getMainLocalJet();
+  if (main) {
+    const jet = main.jet;
+
+    // 3. Camera follows main jet when locked; stays free when exploring map
     if (mapController.isFollowing()) {
       const targetBearing = mapController.getMode() === 'nose-up' ? jet.headingDeg : 0;
 
@@ -460,27 +926,14 @@ function frame(nowMs: number): void {
       cameraBearingDeg = mapController.getBearing();
     }
 
-    // 3. Render jet and targeting/waypoint overlays on canvas
-    if (jetSelected && cursorScreen) {
-      cursorWorld = mapController.unproject(cursorScreen.x, cursorScreen.y);
-    }
-    overlay.render(
-      jet,
-      cameraBearingDeg,
-      (lng, lat) => mapController.project(lng, lat),
-      {
-        selected: jetSelected,
-        cursorScreen,
-        cursorWorld,
-      },
-      gun.bullets,
-      gun.muzzleFlashSec
-    );
-
-    // 4. Update telemetry HUD
+    // 4. Update telemetry HUD for main jet
+    hudJet.textContent = `${main.label} (${ownedJets.length})`;
     const hdgRounded = Math.round(jet.headingDeg) % 360;
-    if (!jet.flying) {
-      hudState.textContent = jetSelected ? 'SELECTED' : 'PARKED';
+    if (targetingJetId) {
+      const tJet = ownedJets.find((j) => j.id === targetingJetId);
+      hudState.textContent = tJet ? `LOCKING ${tJet.label}` : 'SELECTING';
+    } else if (!jet.flying) {
+      hudState.textContent = 'PARKED';
     } else if (jet.boostPhase === 'boosting') {
       hudState.textContent = `BOOST ${Math.ceil(jet.boostTimerSec)}s`;
     } else if (jet.boostPhase === 'cooldown') {
@@ -495,13 +948,54 @@ function frame(nowMs: number): void {
     hudSpeed.textContent = `${Math.round(jet.speedKmh)} km/h`;
     hudHeading.textContent = `${hdgRounded}° ${cardinalLabel(hdgRounded)}`;
     hudAmmo.textContent =
-      gun.ammo < gun.maxAmmo
-        ? `${gun.ammo}/${gun.maxAmmo} (+10 in ${Math.ceil(gun.refillTimerSec)}s)`
-        : `${gun.ammo}/${gun.maxAmmo}`;
+      main.gun.ammo < main.gun.maxAmmo
+        ? `${main.gun.ammo}/${main.gun.maxAmmo} (+10 in ${Math.ceil(main.gun.refillTimerSec)}s)`
+        : `${main.gun.ammo}/${main.gun.maxAmmo}`;
     compassArrow.style.transform = `rotate(${-cameraBearingDeg}deg)`;
-    updateFireButton();
-    updateBoostButton();
+    updateFireButton(main);
+    updateBoostButton(main);
+  } else {
+    cameraBearingDeg = mapController.getBearing();
   }
+
+  // 5. Render all owned + remote jets, waypoints, targeting line, and bullets
+  if (targetingJetId && cursorScreen) {
+    cursorWorld = mapController.unproject(cursorScreen.x, cursorScreen.y);
+  }
+
+  const renderItems: RenderJetItem[] = [];
+  for (const local of ownedJets) {
+    renderItems.push({
+      id: local.id,
+      label: `${mp.callsign} • ${local.label}`,
+      jet: local.jet,
+      isOwned: true,
+      isMain: local.id === mainJetId,
+      muzzleFlashSec: local.gun.muzzleFlashSec,
+    });
+  }
+  for (const rj of remoteJets.values()) {
+    renderItems.push({
+      id: rj.id,
+      label: rj.label,
+      jet: rj.jet,
+      isOwned: false,
+      isMain: false,
+      muzzleFlashSec: rj.muzzleFlashSec,
+    });
+  }
+
+  overlay.render(
+    renderItems,
+    cameraBearingDeg,
+    (lng, lat) => mapController.project(lng, lat),
+    {
+      selectedJetId: targetingJetId,
+      cursorScreen,
+      cursorWorld,
+    },
+    allBullets
+  );
 
   requestAnimationFrame(frame);
 }
@@ -510,24 +1004,28 @@ requestAnimationFrame(frame);
 
 // Read-only debug hook for automated checks
 (window as unknown as Record<string, unknown>).__globejetState = {
-  getState: () => ({
-    jet,
-    homeTerritory: homeTerritory
-      ? {
-          name: homeTerritory.name,
-          areaKm2: homeTerritory.areaKm2,
-          snappedPoints: homeTerritory.snappedPoints,
-          totalPoints: homeTerritory.totalPoints,
-        }
-      : null,
-    mode: mapController.getMode(),
-    following: mapController.isFollowing(),
-    selected: jetSelected,
-    gun: {
-      ammo: gun.ammo,
-      maxAmmo: gun.maxAmmo,
-      activeBullets: gun.bullets.length,
-      refillTimerSec: gun.refillTimerSec,
-    },
-  }),
+  getState: () => {
+    const main = getMainLocalJet();
+    return {
+      connected: mp.isConnected(),
+      playerId: mp.playerId,
+      callsign: mp.callsign,
+      mainJetId,
+      targetingJetId,
+      ownedJetsCount: ownedJets.length,
+      remoteJetsCount: remoteJets.size,
+      remoteTerritoriesCount: remoteTerritories.size,
+      jet: main?.jet ?? null,
+      mode: mapController.getMode(),
+      following: mapController.isFollowing(),
+      gun: main
+        ? {
+            ammo: main.gun.ammo,
+            maxAmmo: main.gun.maxAmmo,
+            activeBullets: main.gun.bullets.length,
+            remoteBullets: remoteBullets.length,
+          }
+        : null,
+    };
+  },
 };

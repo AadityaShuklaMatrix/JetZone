@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>GlobeJet — Milestone 4: Basic Weapons</title>
+    <title>GlobeJet — Milestone 5: Multiplayer & Fleet</title>
   </head>
   <body>
     <div id="map"></div>
@@ -14,7 +14,7 @@
       <div class="spawn-card">
         <div class="spawn-title">ESTABLISH HOME TERRITORY</div>
         <p class="spawn-desc">
-          Drop your geo-marker to carve a natural ~25 km² home territory along real roads, rivers, and coastlines.
+          Drop your geo-marker to carve a natural ~25 km² home territory along real roads, rivers, and coastlines. Open a second tab to fly together live!
         </p>
 
         <button id="btn-use-gps" class="gps-btn">📍 Use My Location (GPS)</button>
@@ -26,11 +26,16 @@
     </div>
 
     <div class="hud-top-left">
-      <div class="brand">GLOBEJET <span class="badge">M4 • GUNS</span></div>
+      <div class="brand">
+        GLOBEJET
+        <span class="badge">M5 • MULTIPLAYER</span>
+        <span class="online-badge" id="hud-online">CONNECTING…</span>
+      </div>
       <div class="telemetry" id="telemetry">
+        <span>PILOT <strong id="hud-pilot">—</strong></span>
+        <span>JET <strong id="hud-jet">—</strong></span>
         <span>STATE <strong id="hud-state">SETUP</strong></span>
         <span>BASE <strong id="hud-base">—</strong></span>
-        <span>AREA <strong id="hud-area">—</strong></span>
         <span>SPD <strong id="hud-speed">0 km/h</strong></span>
         <span>HDG <strong id="hud-heading">0° N</strong></span>
         <span>AMMO <strong id="hud-ammo">40/40</strong></span>
@@ -38,13 +43,16 @@
     </div>
 
     <div class="hud-top-right">
-      <button id="btn-center-jet" class="hud-btn center-btn following" title="Center camera on your jet (C)">
+      <button id="btn-center-jet" class="hud-btn center-btn following" title="Center camera on your main jet (C)">
         <span class="center-icon">◎</span>
         <span id="center-label">Locked on Jet</span>
       </button>
       <button id="btn-orientation" class="hud-btn primary" title="Switch between Nose-Up and North-Up view (V)">
         <span id="compass-arrow" class="compass-arrow">▲</span>
         <span id="orientation-label">Nose-Up</span>
+      </button>
+      <button id="btn-add-wingman" class="hud-btn wingman-btn hidden" title="Spawn another friendly jet at base to test fleet switching">
+        ＋ Add Wingman
       </button>
       <div class="btn-row">
         <button id="btn-zoom-in" class="hud-btn" title="Zoom in (+)">＋</button>
@@ -53,7 +61,7 @@
     </div>
 
     <div class="hud-bottom-center">
-      <button id="btn-takeoff" class="takeoff-btn hidden" title="Launch jet from home territory (Space)">
+      <button id="btn-takeoff" class="takeoff-btn hidden" title="Launch main jet from home territory (Space)">
         🛫 TAKE OFF
       </button>
       <div id="steer-row" class="steer-row hidden">
@@ -63,7 +71,7 @@
         <button id="btn-bank-right" class="steer-btn" title="Bank Right (D / →)">BANK RIGHT ▶</button>
       </div>
       <div class="hint-bar" id="hint-bar">
-        Hold F: Fire Guns • Space: Take Off / 3x Boost • Click Jet → Click Map: Lock Destination • A/D: Steer • C: Center
+        Click Jet: Switch Main • Double-Click Jet → Click Map: Lock & Orbit 5km • F: Fire • Space: Boost • A/D: Steer
       </div>
     </div>
 

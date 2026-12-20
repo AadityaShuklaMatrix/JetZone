@@ -1,6 +1,7 @@
 import maplibregl, { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { TerritoryRegion } from './territoryRegion';
+import type { NetTerritory } from './netProtocol';
 
 export type CameraOrientationMode = 'nose-up' | 'north-up';
 
@@ -46,6 +47,7 @@ export class TerrainMapController {
   private loaded = false;
   private targetZoom: number;
   private pendingTerritory: TerritoryRegion | null = null;
+  private pendingRemoteTerritories: NetTerritory[] = [];
   private onFollowChange?: (following: boolean) => void;
 
   constructor(
@@ -84,6 +86,9 @@ export class TerrainMapController {
       this.loaded = true;
       if (this.pendingTerritory) {
         this.renderTerritory(this.pendingTerritory);
+      }
+      if (this.pendingRemoteTerritories.length > 0) {
+        this.renderRemoteTerritories(this.pendingRemoteTerritories);
       }
     });
 
@@ -205,6 +210,62 @@ export class TerrainMapController {
         'circle-stroke-color': '#ffffff',
       },
     });
+
+    if (!this.map.getSource('remote-territories')) {
+      this.map.addSource('remote-territories', {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      });
+
+      this.map.addLayer({
+        id: 'remote-territories-fill',
+        type: 'fill',
+        source: 'remote-territories',
+        filter: ['==', ['geometry-type'], 'Polygon'],
+        paint: {
+          'fill-color': '#ef4444',
+          'fill-opacity': 0.15,
+        },
+      });
+
+      this.map.addLayer({
+        id: 'remote-territories-glow',
+        type: 'line',
+        source: 'remote-territories',
+        filter: ['==', ['geometry-type'], 'Polygon'],
+        paint: {
+          'line-color': '#f87171',
+          'line-width': 6,
+          'line-opacity': 0.28,
+          'line-blur': 3,
+        },
+      });
+
+      this.map.addLayer({
+        id: 'remote-territories-border',
+        type: 'line',
+        source: 'remote-territories',
+        filter: ['==', ['geometry-type'], 'Polygon'],
+        paint: {
+          'line-color': '#dc2626',
+          'line-width': 2.4,
+          'line-opacity': 0.92,
+        },
+      });
+
+      this.map.addLayer({
+        id: 'remote-marker-dot',
+        type: 'circle',
+        source: 'remote-territories',
+        filter: ['==', ['geometry-type'], 'Point'],
+        paint: {
+          'circle-radius': 4,
+          'circle-color': '#dc2626',
+          'circle-stroke-width': 1.5,
+          'circle-stroke-color': '#ffffff',
+        },
+      });
+    }
   }
 
   public renderTerritory(territory: TerritoryRegion): void {
@@ -234,6 +295,41 @@ export class TerrainMapController {
           },
         },
       ],
+    });
+  }
+
+  public renderRemoteTerritories(territories: NetTerritory[]): void {
+    this.pendingRemoteTerritories = territories;
+    if (!this.loaded) return;
+    this.ensureTerritoryLayers();
+    const src = this.map.getSource('remote-territories') as GeoJSONSource | undefined;
+    if (!src) return;
+
+    const features: GeoJSON.Feature[] = [];
+    for (const t of territories) {
+      features.push(
+        {
+          type: 'Feature',
+          properties: { ownerId: t.ownerId, callsign: t.ownerCallsign, name: t.name },
+          geometry: {
+            type: 'Polygon',
+            coordinates: [t.ring],
+          },
+        },
+        {
+          type: 'Feature',
+          properties: { ownerId: t.ownerId, callsign: t.ownerCallsign },
+          geometry: {
+            type: 'Point',
+            coordinates: [t.centerLng, t.centerLat],
+          },
+        }
+      );
+    }
+
+    src.setData({
+      type: 'FeatureCollection',
+      features,
     });
   }
 

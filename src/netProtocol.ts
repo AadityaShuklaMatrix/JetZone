@@ -1,0 +1,84 @@
+import type { BoostPhase, WaypointOrder } from './flightModel';
+
+export interface NetTerritory {
+  ownerId: string;
+  ownerCallsign: string;
+  name: string;
+  centerLat: number;
+  centerLng: number;
+  areaKm2: number;
+  ring: [number, number][];
+}
+
+export interface NetJetState {
+  id: string;
+  ownerId: string;
+  ownerCallsign: string;
+  label: string;
+  lat: number;
+  lng: number;
+  headingDeg: number;
+  speedKmh: number;
+  /** Instantaneous signed turn rate in deg/sec for smooth remote dead-reckoning */
+  turnRateDegPerSec: number;
+  flying: boolean;
+  boostPhase: BoostPhase;
+  boostTimerSec: number;
+  waypoint: WaypointOrder | null;
+  timestampMs: number;
+}
+
+export interface NetShotEvent {
+  ownerId: string;
+  jetId: string;
+  lat: number;
+  lng: number;
+  headingDeg: number;
+  speedKmh: number;
+  timestampMs: number;
+}
+
+export type ClientMessage =
+  | {
+      type: 'JOIN';
+      callsign: string;
+      territory: Omit<NetTerritory, 'ownerId' | 'ownerCallsign'>;
+      jets: Omit<NetJetState, 'ownerId' | 'ownerCallsign'>[];
+    }
+  | {
+      type: 'JET_UPDATE';
+      jet: Omit<NetJetState, 'ownerId' | 'ownerCallsign'>;
+    }
+  | {
+      type: 'SHOT_FIRED';
+      shot: Omit<NetShotEvent, 'ownerId'>;
+    };
+
+export type ServerMessage =
+  | {
+      type: 'WELCOME';
+      playerId: string;
+      callsign: string;
+      serverTimeMs: number;
+      territories: NetTerritory[];
+      jets: NetJetState[];
+    }
+  | {
+      type: 'PLAYER_JOINED';
+      playerId: string;
+      callsign: string;
+      territory: NetTerritory;
+      jets: NetJetState[];
+    }
+  | {
+      type: 'JET_STATE';
+      jet: NetJetState;
+    }
+  | {
+      type: 'SHOT_FIRED';
+      shot: NetShotEvent;
+    }
+  | {
+      type: 'PLAYER_LEFT';
+      playerId: string;
+    };

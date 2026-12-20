@@ -11,6 +11,7 @@ export interface Bullet {
   speedKmh: number;
   traveledKm: number;
   maxRangeKm: number;
+  isRemote?: boolean;
 }
 
 export interface GunState {
@@ -44,7 +45,7 @@ export function createGunState(): GunState {
   };
 }
 
-function advanceCoords(
+export function advanceCoords(
   lat: number,
   lng: number,
   headingDeg: number,
@@ -61,22 +62,12 @@ function advanceCoords(
   return { lat: nextLat, lng: nextLng };
 }
 
-/**
- * Advances active bullets, handles timed ammo refills, and fires new rounds
- * strictly along the jet's current heading tangent while triggerHeld is true.
- */
-export function stepGun(
-  gun: GunState,
-  jet: JetState | null,
-  triggerHeld: boolean,
-  dtSec: number
-): boolean {
+export function stepBullets(bullets: Bullet[], dtSec: number): void {
   const dt = Math.min(0.05, Math.max(0, dtSec));
-  if (dt === 0) return false;
+  if (dt === 0) return;
 
-  // 1. Advance existing bullets in straight lines and expire beyond max range
-  for (let i = gun.bullets.length - 1; i >= 0; i--) {
-    const b = gun.bullets[i];
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    const b = bullets[i];
     const stepMeters = ((b.speedKmh * 1000) / 3600) * dt;
     b.prevLat = b.lat;
     b.prevLng = b.lng;
@@ -86,9 +77,47 @@ export function stepGun(
     b.traveledKm += stepMeters / 1000;
 
     if (b.traveledKm >= b.maxRangeKm) {
-      gun.bullets.splice(i, 1);
+      bullets.splice(i, 1);
     }
   }
+}
+
+export function createRemoteBullet(
+  lat: number,
+  lng: number,
+  headingDeg: number,
+  speedKmh: number
+): Bullet {
+  return {
+    id: nextBulletId++,
+    lat,
+    lng,
+    prevLat: lat,
+    prevLng: lng,
+    headingDeg,
+    speedKmh,
+    traveledKm: 0,
+    maxRangeKm: BULLET_MAX_RANGE_KM,
+    isRemote: true,
+  };
+}
+
+/**
+ * Advances active bullets, handles timed ammo refills, and fires new rounds
+ * strictly along the jet's current heading tangent while triggerHeld is true.
+ * Returns the newly fired Bullet when a shot is spawned, or null otherwise.
+ */
+export function stepGun(
+  gun: GunState,
+  jet: JetState | null,
+  triggerHeld: boolean,
+  dtSec: number
+): Bullet | null {
+  const dt = Math.min(0.05, Math.max(0, dtSec));
+  if (dt === 0) return null;
+
+  // 1. Advance existing bullets in straight lines and expire beyond max range
+  stepBullets(gun.bullets, dt);
 
   // 2. Cooldowns & muzzle flash decay
   gun.fireCooldownSec = Math.max(0, gun.fireCooldownSec - dt);
@@ -113,7 +142,7 @@ export function stepGun(
   if (jet && jet.flying && triggerHeld && gun.fireCooldownSec <= 0 && gun.ammo > 0) {
     const nose = advanceCoords(jet.lat, jet.lng, jet.headingDeg, 120);
     const speedKmh = Math.max(BULLET_MIN_SPEED_KMH, jet.speedKmh + 2200);
-    gun.bullets.push({
+    const bullet: Bullet = {
       id: nextBulletId++,
       lat: nose.lat,
       lng: nose.lng,
@@ -123,7 +152,9 @@ export function stepGun(
       speedKmh,
       traveledKm: 0,
       maxRangeKm: BULLET_MAX_RANGE_KM,
-    });
+      isRemote: false,
+    };
+    gun.bullets.push(bullet);
 
     gun.ammo -= 1;
     if (gun.refillTimerSec <= 0) {
@@ -131,8 +162,8 @@ export function stepGun(
     }
     gun.fireCooldownSec = BULLET_FIRE_INTERVAL_SEC;
     gun.muzzleFlashSec = 0.06;
-    return true;
+    return bullet;
   }
 
-  return false;
+  return null;
 }
