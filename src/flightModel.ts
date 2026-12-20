@@ -5,6 +5,14 @@ export interface TrailPoint {
 
 export type BoostPhase = 'ready' | 'boosting' | 'cooldown';
 
+export interface WaypointOrder {
+  lat: number;
+  lng: number;
+  /** 'enroute' while flying to destination, 'orbiting' once circling at orbitRadiusKm */
+  phase: 'enroute' | 'orbiting';
+  orbitRadiusKm: number;
+}
+
 export interface JetState {
   lat: number;
   lng: number;
@@ -20,6 +28,8 @@ export interface JetState {
   boostPhase: BoostPhase;
   /** Remaining seconds in the current boost or cooldown phase */
   boostTimerSec: number;
+  /** Locked destination coordinate, if any */
+  waypoint: WaypointOrder | null;
   /** Recent world positions for subtle wingtip/engine contrail */
   trail: TrailPoint[];
 }
@@ -29,6 +39,7 @@ export const BOOST_SPEED_KMH = CRUISE_SPEED_KMH * 3; // 3x speed (3,000 km/h)
 export const COOLDOWN_SPEED_KMH = 600;
 export const BOOST_DURATION_SEC = 15;
 export const BOOST_COOLDOWN_SEC = 5;
+export const DEFAULT_ORBIT_RADIUS_KM = 5;
 
 export const CRUISE_TURN_RATE_DEG_PER_SEC = 75;
 export const BOOST_TURN_RATE_DEG_PER_SEC = 42;
@@ -45,6 +56,21 @@ export function shortestAngleDeltaDeg(fromDeg: number, toDeg: number): number {
   return ((((toDeg - fromDeg) % 360) + 540) % 360) - 180;
 }
 
+export function bearingAndDistanceKm(
+  fromLat: number,
+  fromLng: number,
+  toLat: number,
+  toLng: number
+): { bearingDeg: number; distanceKm: number } {
+  const dLatKm = (toLat - fromLat) * 111.32;
+  const avgLatRad = (((fromLat + toLat) * 0.5) * Math.PI) / 180;
+  const dLngDeg = ((((toLng - fromLng) % 360) + 540) % 360) - 180;
+  const dEastKm = dLngDeg * 111.32 * Math.max(0.1, Math.cos(avgLatRad));
+  const distanceKm = Math.hypot(dLatKm, dEastKm);
+  const bearingDeg = wrapHeadingDeg((Math.atan2(dEastKm, dLatKm) * 180) / Math.PI);
+  return { bearingDeg, distanceKm };
+}
+
 export function createParkedJet(lat = 37.7749, lng = -122.4194, headingDeg = 0): JetState {
   return {
     lat,
@@ -55,6 +81,7 @@ export function createParkedJet(lat = 37.7749, lng = -122.4194, headingDeg = 0):
     bankDeg: 0,
     boostPhase: 'ready',
     boostTimerSec: 0,
+    waypoint: null,
     trail: [],
   };
 }
@@ -74,6 +101,27 @@ export function activateBoost(jet: JetState): boolean {
   jet.boostPhase = 'boosting';
   jet.boostTimerSec = BOOST_DURATION_SEC;
   return true;
+}
+
+export function setJetWaypoint(
+  jet: JetState,
+  lat: number,
+  lng: number,
+  orbitRadiusKm = DEFAULT_ORBIT_RADIUS_KM
+): void {
+  if (!jet.flying) {
+    takeOffJet(jet);
+  }
+  jet.waypoint = {
+    lat,
+    lng,
+    phase: 'enroute',
+    orbitRadiusKm,
+  };
+}
+
+export function clearJetWaypoint(jet: JetState): void {
+  jet.waypoint = null;
 }
 
 /**
@@ -117,10 +165,39 @@ export function stepJet(jet: JetState, turnAxis: -1 | 0 | 1, dtSec: number): voi
   // Wider turns while boosting
   const turnRate =
     jet.boostPhase === 'boosting' ? BOOST_TURN_RATE_DEG_PER_SEC : CRUISE_TURN_RATE_DEG_PER_SEC;
-  jet.headingDeg = wrapHeadingDeg(jet.headingDeg + turnAxis * turnRate * dt);
+
+  // Manual steering cancels any locked waypoint immediately
+  let effectiveTurnRatio = turnAxis as number;
+  if (turnAxis !== 0) {
+    jet.waypoint = null;
+    jet.headingDeg = wrapHeadingDeg(jet.headingDeg + turnAxis * turnRate * dt);
+  } else if (jet.waypoint) {
+    const wp = jet.waypoint;
+    const { bearingDeg, distanceKm } = bearingAndDistanceKm(jet.lat, jet.lng, wp.lat, wp.lng);
+
+    if (wp.phase === 'enroute' && distanceKm <= 0.6) {
+      wp.phase = 'orbiting';
+    }
+
+    let desiredHeadingDeg = bearingDeg;
+    if (wp.phase === 'orbiting') {
+      // Smooth clockwise orbit at wp.orbitRadiusKm around the locked point
+      const radialFromCenterDeg = wrapHeadingDeg(bearingDeg + 180);
+      const tangentDeg = wrapHeadingDeg(radialFromCenterDeg + 90);
+      const radialErrorKm = distanceKm - wp.orbitRadiusKm;
+      const correctionDeg = Math.max(-60, Math.min(60, radialErrorKm * 18));
+      desiredHeadingDeg = wrapHeadingDeg(tangentDeg + correctionDeg);
+    }
+
+    const angleError = shortestAngleDeltaDeg(jet.headingDeg, desiredHeadingDeg);
+    const maxStep = turnRate * dt;
+    const stepDeg = Math.max(-maxStep, Math.min(maxStep, angleError));
+    jet.headingDeg = wrapHeadingDeg(jet.headingDeg + stepDeg);
+    effectiveTurnRatio = maxStep > 0 ? stepDeg / maxStep : 0;
+  }
 
   // Smooth visual bank roll (frame-rate independent)
-  const targetBank = turnAxis * 24;
+  const targetBank = effectiveTurnRatio * 24;
   const bankBlend = 1 - Math.exp(-12 * dt);
   jet.bankDeg += (targetBank - jet.bankDeg) * bankBlend;
 

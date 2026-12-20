@@ -342,6 +342,15 @@ export class TerrainMapController {
     return { x: pt.x, y: pt.y };
   }
 
+  public unproject(x: number, y: number): { lat: number; lng: number } {
+    const ll = this.map.unproject([x, y]);
+    return { lat: ll.lat, lng: ll.lng };
+  }
+
+  public getCanvas(): HTMLCanvasElement {
+    return this.map.getCanvas();
+  }
+
   public getSnapshot(): CameraSnapshot {
     const center = this.map.getCenter();
     return {

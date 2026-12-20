@@ -4,13 +4,14 @@ import {
   activateBoost,
   createParkedJet,
   JetState,
+  setJetWaypoint,
   shortestAngleDeltaDeg,
   stepJet,
   takeOffJet,
   wrapHeadingDeg,
 } from './flightModel';
 import { FlightInput } from './flightInput';
-import { FlightCanvasOverlay } from './flightCanvas';
+import { FlightCanvasOverlay, ScreenPoint } from './flightCanvas';
 import {
   buildMapSnappedTerritory,
   FALLBACK_REGIONS,
@@ -44,6 +45,10 @@ const btnBankRight = document.getElementById('btn-bank-right')!;
 
 let jet: JetState | null = null;
 let homeTerritory: TerritoryRegion | null = null;
+let jetSelected = false;
+let cursorScreen: ScreenPoint | null = null;
+let cursorWorld: { lat: number; lng: number } | null = null;
+let pointerDownPos: ScreenPoint | null = null;
 
 function updateCenterButton(following: boolean): void {
   if (following) {
@@ -282,12 +287,94 @@ btnZoomOut.addEventListener('click', () => {
   (btnZoomOut as HTMLButtonElement).blur();
 });
 
+// Click aircraft to select -> live line to cursor -> click anywhere on map to lock destination
+const mapCanvas = mapController.getCanvas();
+
+function updateCanvasCursor(x: number, y: number): void {
+  if (!jet) {
+    mapCanvas.style.cursor = '';
+    return;
+  }
+  if (jetSelected) {
+    mapCanvas.style.cursor = 'crosshair';
+    return;
+  }
+  const jetPos = mapController.project(jet.lng, jet.lat);
+  const hitDist = Math.hypot(x - jetPos.x, y - jetPos.y);
+  mapCanvas.style.cursor = hitDist <= 32 ? 'pointer' : '';
+}
+
+mapCanvas.addEventListener('pointermove', (e) => {
+  const rect = mapCanvas.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+  cursorScreen = { x, y };
+  cursorWorld = mapController.unproject(x, y);
+  updateCanvasCursor(x, y);
+});
+
+mapCanvas.addEventListener('pointerleave', () => {
+  cursorScreen = null;
+  cursorWorld = null;
+});
+
+mapCanvas.addEventListener('pointerdown', (e) => {
+  if (e.button === 0) {
+    pointerDownPos = { x: e.clientX, y: e.clientY };
+  } else if (e.button === 2 && jetSelected) {
+    jetSelected = false;
+    mapCanvas.style.cursor = '';
+  }
+});
+
+mapCanvas.addEventListener('pointerup', (e) => {
+  if (e.button !== 0 || !pointerDownPos || !jet) {
+    pointerDownPos = null;
+    return;
+  }
+  const dragDist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+  pointerDownPos = null;
+
+  // Ignore drags so panning the map never accidentally locks a destination
+  if (dragDist >= 6) return;
+
+  const rect = mapCanvas.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+  const jetPos = mapController.project(jet.lng, jet.lat);
+  const hitJet = Math.hypot(x - jetPos.x, y - jetPos.y) <= 32;
+
+  if (hitJet) {
+    jetSelected = !jetSelected;
+    if (jetSelected) {
+      cursorScreen = { x, y };
+      cursorWorld = mapController.unproject(x, y);
+    }
+    updateCanvasCursor(x, y);
+    return;
+  }
+
+  if (jetSelected) {
+    const dest = mapController.unproject(x, y);
+    const wasParked = !jet.flying;
+    setJetWaypoint(jet, dest.lat, dest.lng, 5);
+    jetSelected = false;
+    if (wasParked) {
+      updateFlightControlsUI();
+    }
+    updateCanvasCursor(x, y);
+  }
+});
+
 window.addEventListener('keydown', (e) => {
   const tag = (e.target as HTMLElement | null)?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
   const key = e.key.toLowerCase();
-  if (key === ' ' && !e.repeat && jet) {
+  if (key === 'escape' && jetSelected) {
+    jetSelected = false;
+    mapCanvas.style.cursor = '';
+  } else if (key === ' ' && !e.repeat && jet) {
     e.preventDefault();
     if (!jet.flying) {
       handleTakeOff();
@@ -356,17 +443,33 @@ function frame(nowMs: number): void {
       cameraBearingDeg = mapController.getBearing();
     }
 
-    // 3. Render jet on canvas
-    overlay.render(jet, cameraBearingDeg, (lng, lat) => mapController.project(lng, lat));
+    // 3. Render jet and targeting/waypoint overlays on canvas
+    if (jetSelected && cursorScreen) {
+      cursorWorld = mapController.unproject(cursorScreen.x, cursorScreen.y);
+    }
+    overlay.render(
+      jet,
+      cameraBearingDeg,
+      (lng, lat) => mapController.project(lng, lat),
+      {
+        selected: jetSelected,
+        cursorScreen,
+        cursorWorld,
+      }
+    );
 
     // 4. Update telemetry HUD
     const hdgRounded = Math.round(jet.headingDeg) % 360;
     if (!jet.flying) {
-      hudState.textContent = 'PARKED';
+      hudState.textContent = jetSelected ? 'SELECTED' : 'PARKED';
     } else if (jet.boostPhase === 'boosting') {
       hudState.textContent = `BOOST ${Math.ceil(jet.boostTimerSec)}s`;
     } else if (jet.boostPhase === 'cooldown') {
       hudState.textContent = `COOLING ${Math.ceil(jet.boostTimerSec)}s`;
+    } else if (jet.waypoint?.phase === 'orbiting') {
+      hudState.textContent = 'ORBITING';
+    } else if (jet.waypoint?.phase === 'enroute') {
+      hudState.textContent = 'AUTOPILOT';
     } else {
       hudState.textContent = 'AIRBORNE';
     }
@@ -395,5 +498,6 @@ requestAnimationFrame(frame);
       : null,
     mode: mapController.getMode(),
     following: mapController.isFollowing(),
+    selected: jetSelected,
   }),
 };
