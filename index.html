@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>GlobeJet — Milestone 1: Terrain Map</title>
+  </head>
+  <body>
+    <div id="map"></div>
+
+    <div class="hud-top-left">
+      <div class="brand">GLOBEJET <span class="badge">M1 • TERRAIN</span></div>
+      <div class="telemetry" id="telemetry">
+        <span>LAT <strong id="hud-lat">37.7749</strong></span>
+        <span>LNG <strong id="hud-lng">-122.4194</strong></span>
+        <span>ZOOM <strong id="hud-zoom">11.0</strong></span>
+        <span>HDG <strong id="hud-bearing">0° N</strong></span>
+      </div>
+    </div>
+
+    <div class="hud-top-right">
+      <button id="btn-orientation" class="hud-btn primary" title="Toggle North-Up lock vs Free Rotation">
+        <span id="compass-arrow" class="compass-arrow">▲</span>
+        <span id="orientation-label">North-Up</span>
+      </button>
+      <div class="btn-row">
+        <button id="btn-rot-left" class="hud-btn" title="Rotate map left (Q)">↺ -30°</button>
+        <button id="btn-rot-right" class="hud-btn" title="Rotate map right (E)">↻ +30°</button>
+      </div>
+      <div class="btn-row">
+        <button id="btn-zoom-in" class="hud-btn" title="Zoom in (+)">＋</button>
+        <button id="btn-zoom-out" class="hud-btn" title="Zoom out (-)">－</button>
+      </div>
+    </div>
+
+    <div class="hud-bottom-left">
+      <span class="hint">Drag: Pan • Scroll: Zoom • Right-drag or Q/E: Rotate • WASD / Arrows: Smooth Pan</span>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

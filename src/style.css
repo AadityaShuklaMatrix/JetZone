@@ -1,0 +1,149 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#map {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #d8e6df;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  user-select: none;
+}
+
+.hud-top-left {
+  position: fixed;
+  top: 14px;
+  left: 14px;
+  z-index: 10;
+  background: rgba(15, 23, 34, 0.84);
+  color: #f1f5f9;
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 10px 14px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+}
+
+.brand {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.badge {
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(56, 189, 248, 0.2);
+  color: #7dd3fc;
+  padding: 2px 6px;
+  border-radius: 4px;
+  letter-spacing: 0.04em;
+}
+
+.telemetry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 12px;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+}
+
+.telemetry strong {
+  color: #f8fafc;
+  font-weight: 600;
+}
+
+.hud-top-right {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: stretch;
+  min-width: 144px;
+}
+
+.btn-row {
+  display: flex;
+  gap: 6px;
+}
+
+.hud-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #f8fafc;
+  background: rgba(15, 23, 34, 0.84);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
+}
+
+.hud-btn:hover {
+  background: rgba(30, 41, 59, 0.94);
+  border-color: rgba(125, 211, 252, 0.45);
+}
+
+.hud-btn:active {
+  transform: scale(0.97);
+}
+
+.hud-btn.primary {
+  background: rgba(14, 116, 144, 0.9);
+  border-color: rgba(125, 211, 252, 0.5);
+}
+
+.hud-btn.primary.rotated {
+  background: rgba(180, 83, 9, 0.9);
+  border-color: rgba(253, 186, 116, 0.6);
+}
+
+.compass-arrow {
+  display: inline-block;
+  font-size: 12px;
+  transition: transform 0.08s linear;
+}
+
+.hud-bottom-left {
+  position: fixed;
+  bottom: 14px;
+  left: 14px;
+  z-index: 10;
+  background: rgba(15, 23, 34, 0.78);
+  color: #cbd5e1;
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .hud-bottom-left {
+    display: none;
+  }
+  .telemetry {
+    gap: 8px;
+    font-size: 11px;
+  }
+}
