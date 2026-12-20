@@ -8,8 +8,8 @@ export type BoostPhase = 'ready' | 'boosting' | 'cooldown';
 export interface WaypointOrder {
   lat: number;
   lng: number;
-  /** 'enroute' while flying to destination, 'orbiting' once circling at orbitRadiusKm */
-  phase: 'enroute' | 'orbiting';
+  /** 'enroute' while flying to destination, 'orbiting' once circling at orbitRadiusKm, 'landing' while approaching a base to land */
+  phase: 'enroute' | 'orbiting' | 'landing';
   orbitRadiusKm: number;
 }
 
@@ -20,8 +20,14 @@ export interface JetState {
   headingDeg: number;
   /** Ground speed in km/h (0 while parked) */
   speedKmh: number;
-  /** Whether the jet is airborne or parked safely on its home square */
+  /** Whether the jet is airborne or parked safely on an owned territory */
   flying: boolean;
+  /** Territory ID the jet is currently parked on (null while airborne) */
+  landedTerritoryId: string | null;
+  /** Territory ID the jet is currently flying to land at (null unless landing) */
+  landingTargetTerritoryId: string | null;
+  /** Countdown seconds remaining if parked on a non-home owned territory (null at home base or airborne) */
+  pitStopTimerSec: number | null;
   /** Visual roll/bank angle in degrees (-25..+25) */
   bankDeg: number;
   /** Current and max hit points */
@@ -51,6 +57,8 @@ export const CRUISE_TURN_RATE_DEG_PER_SEC = 75;
 export const BOOST_TURN_RATE_DEG_PER_SEC = 42;
 export const COOLDOWN_TURN_RATE_DEG_PER_SEC = 95;
 export const DEFAULT_MAX_HP = 100;
+export const BASE_REPAIR_HP_PER_SEC = 10;
+export const PIT_STOP_DURATION_SEC = 600; // 10 minutes on non-home owned territory
 
 const METERS_PER_DEG_LAT = 111_320;
 const MAX_TRAIL_POINTS = 90;
@@ -79,13 +87,21 @@ export function bearingAndDistanceKm(
   return { bearingDeg, distanceKm };
 }
 
-export function createParkedJet(lat = 37.7749, lng = -122.4194, headingDeg = 0): JetState {
+export function createParkedJet(
+  lat = 37.7749,
+  lng = -122.4194,
+  headingDeg = 0,
+  landedTerritoryId: string | null = null
+): JetState {
   return {
     lat,
     lng,
     headingDeg: wrapHeadingDeg(headingDeg),
     speedKmh: 0,
     flying: false,
+    landedTerritoryId,
+    landingTargetTerritoryId: null,
+    pitStopTimerSec: null,
     bankDeg: 0,
     hp: DEFAULT_MAX_HP,
     maxHp: DEFAULT_MAX_HP,
@@ -100,12 +116,58 @@ export function createParkedJet(lat = 37.7749, lng = -122.4194, headingDeg = 0):
 export function takeOffJet(jet: JetState): void {
   if (jet.flying) return;
   jet.flying = true;
+  jet.landedTerritoryId = null;
+  jet.landingTargetTerritoryId = null;
+  jet.pitStopTimerSec = null;
   jet.speedKmh = CRUISE_SPEED_KMH;
   jet.bankDeg = 0;
   jet.boostPhase = 'ready';
   jet.boostFuelSec = BOOST_DURATION_SEC;
   jet.boostTimerSec = BOOST_DURATION_SEC;
   jet.trail = [{ lat: jet.lat, lng: jet.lng }];
+}
+
+export function landJetAtTerritory(
+  jet: JetState,
+  territoryId: string,
+  isHomeTerritory: boolean
+): void {
+  jet.flying = false;
+  jet.speedKmh = 0;
+  jet.bankDeg = 0;
+  jet.boostPhase = 'ready';
+  jet.boostFuelSec = BOOST_DURATION_SEC;
+  jet.boostTimerSec = BOOST_DURATION_SEC;
+  jet.waypoint = null;
+  jet.landingTargetTerritoryId = null;
+  jet.landedTerritoryId = territoryId;
+  jet.pitStopTimerSec = isHomeTerritory ? null : PIT_STOP_DURATION_SEC;
+  jet.trail = [];
+}
+
+export function setJetLandingTarget(
+  jet: JetState,
+  territoryId: string,
+  lat: number,
+  lng: number
+): void {
+  if (!jet.flying) {
+    takeOffJet(jet);
+  }
+  jet.landingTargetTerritoryId = territoryId;
+  jet.waypoint = {
+    lat,
+    lng,
+    phase: 'landing',
+    orbitRadiusKm: 0,
+  };
+}
+
+export function cancelJetLanding(jet: JetState): void {
+  if (jet.waypoint?.phase === 'landing') {
+    jet.waypoint = null;
+  }
+  jet.landingTargetTerritoryId = null;
 }
 
 export function activateBoost(jet: JetState): boolean {
@@ -124,6 +186,7 @@ export function setJetWaypoint(
   if (!jet.flying) {
     takeOffJet(jet);
   }
+  jet.landingTargetTerritoryId = null;
   jet.waypoint = {
     lat,
     lng,
@@ -195,10 +258,11 @@ export function stepJet(
         ? COOLDOWN_TURN_RATE_DEG_PER_SEC
         : CRUISE_TURN_RATE_DEG_PER_SEC;
 
-  // Manual steering cancels any locked waypoint immediately
+  // Manual steering cancels any locked waypoint or landing approach immediately
   let effectiveTurnRatio = turnAxis as number;
   if (turnAxis !== 0) {
     jet.waypoint = null;
+    jet.landingTargetTerritoryId = null;
     jet.headingDeg = wrapHeadingDeg(jet.headingDeg + turnAxis * turnRate * dt);
   } else if (jet.waypoint) {
     const wp = jet.waypoint;

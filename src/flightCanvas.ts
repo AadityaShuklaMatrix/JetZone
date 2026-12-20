@@ -175,8 +175,17 @@ export class FlightCanvasOverlay {
     ctx.fill();
     ctx.restore();
 
-    // Subtle halo under the active main jet when player has multiple jets or anytime flying
-    if (isOwned && isMain && !isTargetingSelected) {
+    // Subtle halo under the active main jet or green repair pulse while landed and repairing
+    if (!jet.flying && jet.hp < jet.maxHp) {
+      const pulse = 20 + Math.sin(performance.now() * 0.01) * 4;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, pulse, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(74, 222, 128, 0.8)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    } else if (isOwned && isMain && !isTargetingSelected) {
       ctx.save();
       ctx.beginPath();
       ctx.arc(pos.x, pos.y, 24, 0, Math.PI * 2);
@@ -287,18 +296,50 @@ export class FlightCanvasOverlay {
     this.drawHealthBar(ctx, pos.x, pos.y - 31, jet.hp, jet.maxHp);
 
     // Label pill below jet
-    const pillText = !jet.flying
-      ? `${label} • PARKED`
-      : isOwned && isMain
-        ? `${label} ★`
-        : label;
-    const borderColor = isOwned
-      ? isMain
-        ? 'rgba(56, 189, 248, 0.85)'
-        : 'rgba(148, 163, 184, 0.65)'
-      : 'rgba(248, 113, 113, 0.85)';
-    const textColor = isOwned ? (isMain ? '#e0f2fe' : '#cbd5e1') : '#fecaca';
+    let pillText: string;
+    if (!jet.flying) {
+      const pitSuffix =
+        jet.pitStopTimerSec !== null && jet.pitStopTimerSec > 0
+          ? `PIT ${this.formatMMSS(jet.pitStopTimerSec)}`
+          : null;
+      if (jet.hp < jet.maxHp) {
+        pillText = pitSuffix
+          ? `${label} • REPAIR • ${pitSuffix}`
+          : `${label} • REPAIRING`;
+      } else if (pitSuffix) {
+        pillText = `${label} • ${pitSuffix}`;
+      } else {
+        pillText = `${label} • PARKED`;
+      }
+    } else if (jet.waypoint?.phase === 'landing') {
+      pillText = `${label} • LANDING`;
+    } else if (isOwned && isMain) {
+      pillText = `${label} ★`;
+    } else {
+      pillText = label;
+    }
+    const borderColor = !jet.flying && jet.hp < jet.maxHp
+      ? 'rgba(74, 222, 128, 0.9)'
+      : isOwned
+        ? isMain
+          ? 'rgba(56, 189, 248, 0.85)'
+          : 'rgba(148, 163, 184, 0.65)'
+        : 'rgba(248, 113, 113, 0.85)';
+    const textColor = !jet.flying && jet.hp < jet.maxHp
+      ? '#bbf7d0'
+      : isOwned
+        ? isMain
+          ? '#e0f2fe'
+          : '#cbd5e1'
+        : '#fecaca';
     this.drawCenteredPill(ctx, pos.x, pos.y + 32, pillText, borderColor, textColor);
+  }
+
+  private formatMMSS(sec: number): string {
+    const clamped = Math.max(0, Math.ceil(sec));
+    const m = Math.floor(clamped / 60);
+    const s = clamped % 60;
+    return `${m}:${s.toString().padStart(2, '0')}`;
   }
 
   private drawJetPath(ctx: CanvasRenderingContext2D): void {
@@ -451,35 +492,42 @@ export class FlightCanvasOverlay {
 
     ctx.save();
 
-    // 5 km orbit ring around the locked destination
-    const steps = 48;
-    const cosLat = Math.max(0.1, Math.cos((wp.lat * Math.PI) / 180));
-    const dLatDeg = wp.orbitRadiusKm / 111.32;
-    const dLngDeg = wp.orbitRadiusKm / (111.32 * cosLat);
-    ctx.beginPath();
-    for (let i = 0; i <= steps; i++) {
-      const theta = (i / steps) * Math.PI * 2;
-      const p = project(wp.lng + Math.sin(theta) * dLngDeg, wp.lat + Math.cos(theta) * dLatDeg);
-      if (i === 0) ctx.moveTo(p.x, p.y);
-      else ctx.lineTo(p.x, p.y);
+    // 5 km orbit ring around the locked destination (not shown when landing)
+    if (wp.phase !== 'landing' && wp.orbitRadiusKm > 0) {
+      const steps = 48;
+      const cosLat = Math.max(0.1, Math.cos((wp.lat * Math.PI) / 180));
+      const dLatDeg = wp.orbitRadiusKm / 111.32;
+      const dLngDeg = wp.orbitRadiusKm / (111.32 * cosLat);
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const theta = (i / steps) * Math.PI * 2;
+        const p = project(wp.lng + Math.sin(theta) * dLngDeg, wp.lat + Math.cos(theta) * dLatDeg);
+        if (i === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      }
+      ctx.closePath();
+      ctx.strokeStyle =
+        wp.phase === 'orbiting'
+          ? isMain
+            ? 'rgba(52, 211, 153, 0.72)'
+            : 'rgba(56, 189, 248, 0.55)'
+          : 'rgba(56, 189, 248, 0.42)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([6, 5]);
+      ctx.stroke();
     }
-    ctx.closePath();
-    ctx.strokeStyle =
-      wp.phase === 'orbiting'
-        ? isMain
-          ? 'rgba(52, 211, 153, 0.72)'
-          : 'rgba(56, 189, 248, 0.55)'
-        : 'rgba(56, 189, 248, 0.42)';
-    ctx.lineWidth = 1.6;
-    ctx.setLineDash([6, 5]);
-    ctx.stroke();
 
-    // Route line from jet to destination while en route
-    if (wp.phase === 'enroute') {
+    // Route line from jet to destination while en route or landing
+    if (wp.phase === 'enroute' || wp.phase === 'landing') {
       ctx.beginPath();
       ctx.moveTo(jetPos.x, jetPos.y);
       ctx.lineTo(targetPos.x, targetPos.y);
-      ctx.strokeStyle = isMain ? 'rgba(52, 211, 153, 0.85)' : 'rgba(56, 189, 248, 0.72)';
+      ctx.strokeStyle =
+        wp.phase === 'landing'
+          ? 'rgba(45, 212, 191, 0.92)'
+          : isMain
+            ? 'rgba(52, 211, 153, 0.85)'
+            : 'rgba(56, 189, 248, 0.72)';
       ctx.lineWidth = 2;
       ctx.setLineDash([7, 5]);
       ctx.stroke();
@@ -489,9 +537,9 @@ export class FlightCanvasOverlay {
     ctx.setLineDash([]);
     ctx.beginPath();
     ctx.arc(targetPos.x, targetPos.y, 9, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(16, 185, 129, 0.22)';
+    ctx.fillStyle = wp.phase === 'landing' ? 'rgba(20, 184, 166, 0.25)' : 'rgba(16, 185, 129, 0.22)';
     ctx.fill();
-    ctx.strokeStyle = '#10b981';
+    ctx.strokeStyle = wp.phase === 'landing' ? '#14b8a6' : '#10b981';
     ctx.lineWidth = 2;
     ctx.stroke();
 
@@ -501,8 +549,19 @@ export class FlightCanvasOverlay {
     ctx.fill();
 
     const label =
-      wp.phase === 'orbiting' ? `ORBIT ${wp.orbitRadiusKm} km` : `TARGET ${distanceKm.toFixed(1)} km`;
-    this.drawPill(ctx, targetPos.x + 12, targetPos.y - 12, label, 'rgba(16, 185, 129, 0.75)', '#d1fae5');
+      wp.phase === 'landing'
+        ? `LANDING ${distanceKm.toFixed(1)} km`
+        : wp.phase === 'orbiting'
+          ? `ORBIT ${wp.orbitRadiusKm} km`
+          : `TARGET ${distanceKm.toFixed(1)} km`;
+    this.drawPill(
+      ctx,
+      targetPos.x + 12,
+      targetPos.y - 12,
+      label,
+      wp.phase === 'landing' ? 'rgba(20, 184, 166, 0.85)' : 'rgba(16, 185, 129, 0.75)',
+      '#d1fae5'
+    );
 
     ctx.restore();
   }

@@ -3,6 +3,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import type {
   ClientMessage,
   NetJetHitEvent,
+  NetJetRepairEvent,
   NetJetState,
   NetShotEvent,
   NetTerritory,
@@ -37,6 +38,8 @@ const BULLET_DAMAGE = 5;
 const BULLET_MAX_RANGE_KM = 4;
 const JET_HIT_RADIUS_KM = 0.25;
 const SIM_TICK_MS = 33;
+const REPAIR_TICK_MS = 500;
+const REPAIR_HP_PER_TICK = 5; // +10 HP/sec while landed
 const WIPEOUT_RESPAWN_DELAY_SEC = 15;
 
 function advanceCoords(
@@ -111,6 +114,7 @@ export function globeJetWsPlugin(): Plugin {
       const territories = new Map<string, NetTerritory>();
       const activeBullets: ServerBullet[] = [];
       let simTimer: ReturnType<typeof setInterval> | null = null;
+      let repairTimer: ReturnType<typeof setInterval> | null = null;
       let lastSimMs = Date.now();
       let nextPlayerNum = 1;
 
@@ -227,6 +231,8 @@ export function globeJetWsPlugin(): Plugin {
                       speedKmh: 0,
                       turnRateDegPerSec: 0,
                       flying: false,
+                      landedTerritoryId: parentTerr.id,
+                      pitStopTimerSec: null,
                       hp: 100,
                       maxHp: 100,
                       boostPhase: 'ready',
@@ -273,6 +279,41 @@ export function globeJetWsPlugin(): Plugin {
         if (simTimer !== null) return;
         lastSimMs = Date.now();
         simTimer = setInterval(stepBulletsServer, SIM_TICK_MS);
+      };
+
+      const stepBaseRepairsServer = (): void => {
+        const now = Date.now();
+        let anyNeedsRepair = false;
+
+        for (const p of players.values()) {
+          for (const j of p.jets.values()) {
+            if (!j.flying && j.hp > 0 && j.hp < j.maxHp) {
+              j.hp = Math.min(j.maxHp, j.hp + REPAIR_HP_PER_TICK);
+              j.timestampMs = now;
+              const repairEvent: NetJetRepairEvent = {
+                jetId: j.id,
+                ownerId: p.id,
+                hp: j.hp,
+                maxHp: j.maxHp,
+                timestampMs: now,
+              };
+              broadcastAll({ type: 'JET_REPAIR', repair: repairEvent });
+              if (j.hp < j.maxHp) {
+                anyNeedsRepair = true;
+              }
+            }
+          }
+        }
+
+        if (!anyNeedsRepair && repairTimer !== null) {
+          clearInterval(repairTimer);
+          repairTimer = null;
+        }
+      };
+
+      const ensureRepairRunning = (): void => {
+        if (repairTimer !== null) return;
+        repairTimer = setInterval(stepBaseRepairsServer, REPAIR_TICK_MS);
       };
 
       server.httpServer.on('upgrade', (req, socket, head) => {
@@ -374,6 +415,9 @@ export function globeJetWsPlugin(): Plugin {
               timestampMs: now,
             };
             player.jets.set(stamped.id, stamped);
+            if (!stamped.flying && stamped.hp > 0 && stamped.hp < stamped.maxHp) {
+              ensureRepairRunning();
+            }
             broadcastExcept(player.id, {
               type: 'JET_STATE',
               jet: stamped,

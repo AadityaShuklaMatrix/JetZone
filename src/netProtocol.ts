@@ -24,6 +24,8 @@ export interface NetJetState {
   /** Instantaneous signed turn rate in deg/sec for smooth remote dead-reckoning */
   turnRateDegPerSec: number;
   flying: boolean;
+  landedTerritoryId?: string | null;
+  pitStopTimerSec?: number | null;
   hp: number;
   maxHp: number;
   boostPhase: BoostPhase;
@@ -55,6 +57,14 @@ export interface NetJetHitEvent {
   destroyed: boolean;
   hitLat: number;
   hitLng: number;
+  timestampMs: number;
+}
+
+export interface NetJetRepairEvent {
+  jetId: string;
+  ownerId: string;
+  hp: number;
+  maxHp: number;
   timestampMs: number;
 }
 
@@ -115,6 +125,10 @@ export type ServerMessage =
   | {
       type: 'JET_HIT';
       hit: NetJetHitEvent;
+    }
+  | {
+      type: 'JET_REPAIR';
+      repair: NetJetRepairEvent;
     }
   | {
       type: 'TERRITORY_CAPTURED';

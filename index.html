@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>GlobeJet — Milestone 7A: Territory Capture</title>
+    <title>GlobeJet — Milestone 7B: Landing &amp; Base Repair</title>
   </head>
   <body>
     <div id="map"></div>
@@ -28,7 +28,7 @@
     <div class="hud-top-left">
       <div class="brand">
         GLOBEJET
-        <span class="badge">M7A • CAPTURE</span>
+        <span class="badge">M7B • LAND &amp; REPAIR</span>
         <span class="online-badge" id="hud-online">CONNECTING…</span>
       </div>
       <div class="telemetry" id="telemetry">
@@ -78,10 +78,11 @@
         <button id="btn-bank-left" class="steer-btn" title="Bank Left (A / ←)">◀ BANK LEFT</button>
         <button id="btn-fire" class="fire-btn" title="Fire Guns (Hold F)">🔫 FIRE (F) 40</button>
         <button id="btn-boost" class="boost-btn ready" title="Hold Space for 3x Speed Boost (up to 15s)">⚡ HOLD BOOST (15s)</button>
+        <button id="btn-land" class="land-btn" title="Autopilot land at closest owned territory to repair (L)">🛬 LAND (L)</button>
         <button id="btn-bank-right" class="steer-btn" title="Bank Right (D / →)">BANK RIGHT ▶</button>
       </div>
       <div class="hint-bar" id="hint-bar">
-        Click Jet: Switch Main • Double-Click Jet → Click Map: Lock & Orbit 5km • Hold F: Fire • Hold Space: 3x Boost • A/D: Steer
+        Click Jet: Switch Main • Double-Click Jet → Click Map: Lock &amp; Orbit 5km • Hold F: Fire • Hold Space: 3x Boost • L: Land &amp; Repair
       </div>
     </div>
 

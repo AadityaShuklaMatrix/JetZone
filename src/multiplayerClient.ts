@@ -1,6 +1,7 @@
 import type {
   ClientMessage,
   NetJetHitEvent,
+  NetJetRepairEvent,
   NetJetState,
   NetShotEvent,
   NetTerritory,
@@ -14,6 +15,7 @@ export interface MultiplayerCallbacks {
   onJetState: (jet: NetJetState) => void;
   onShotFired: (shot: NetShotEvent) => void;
   onJetHit: (hit: NetJetHitEvent) => void;
+  onJetRepair: (repair: NetJetRepairEvent) => void;
   onTerritoryCaptured: (capture: NetTerritoryCapturedEvent) => void;
   onPlayerLeft: (playerId: string) => void;
   onStatusChange?: (connected: boolean) => void;
@@ -80,6 +82,9 @@ export class MultiplayerClient {
           break;
         case 'JET_HIT':
           this.callbacks.onJetHit(msg.hit);
+          break;
+        case 'JET_REPAIR':
+          this.callbacks.onJetRepair(msg.repair);
           break;
         case 'TERRITORY_CAPTURED':
           this.callbacks.onTerritoryCaptured(msg.capture);
