@@ -1,5 +1,18 @@
 import type { BoostPhase, WaypointOrder } from './flightModel';
 
+export interface AuthUser {
+  id: string;
+  email: string;
+  callsign: string;
+  authProvider: 'email' | 'google';
+}
+
+export interface AuthMeResponse {
+  authenticated: boolean;
+  user: AuthUser | null;
+  googleEnabled: boolean;
+}
+
 export interface NetTerritory {
   id: string;
   ownerId: string;
@@ -103,7 +116,11 @@ export type ServerMessage =
       type: 'WELCOME';
       playerId: string;
       callsign: string;
+      email: string;
       serverTimeMs: number;
+      onlineCount: number;
+      ownTerritories: NetTerritory[];
+      ownJets: NetJetState[];
       territories: NetTerritory[];
       jets: NetJetState[];
     }
@@ -111,6 +128,7 @@ export type ServerMessage =
       type: 'PLAYER_JOINED';
       playerId: string;
       callsign: string;
+      onlineCount: number;
       territory: NetTerritory;
       jets: NetJetState[];
     }
@@ -137,4 +155,5 @@ export type ServerMessage =
   | {
       type: 'PLAYER_LEFT';
       playerId: string;
+      onlineCount: number;
     };

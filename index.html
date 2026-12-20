@@ -3,18 +3,61 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>GlobeJet — Milestone 7B: Landing &amp; Base Repair</title>
+    <title>JetZone — Milestone 8: Accounts &amp; Persistent World</title>
   </head>
   <body>
     <div id="map"></div>
     <canvas id="flight-canvas"></canvas>
 
-    <!-- Base Selection Overlay (shown until home territory is established) -->
-    <div id="spawn-modal" class="spawn-modal">
+    <!-- Pilot Account Sign-In / Sign-Up Overlay -->
+    <div id="auth-modal" class="spawn-modal">
+      <div class="spawn-card auth-card">
+        <div class="spawn-title">JETZONE PILOT ACCESS</div>
+        <p class="spawn-desc">
+          Sign in to save your territories and fleet across sessions. If you disconnect while flying, your jets automatically return to base and land.
+        </p>
+
+        <div class="auth-tabs" role="tablist">
+          <button id="tab-signin" type="button" class="auth-tab active" role="tab" aria-selected="true">
+            Sign In
+          </button>
+          <button id="tab-register" type="button" class="auth-tab" role="tab" aria-selected="false">
+            Create Account
+          </button>
+        </div>
+
+        <form id="auth-form" class="auth-form" autocomplete="on">
+          <div id="auth-callsign-wrap" class="auth-field hidden">
+            <label for="auth-callsign">Pilot Callsign</label>
+            <input id="auth-callsign" type="text" maxlength="16" placeholder="e.g. VIPER" autocomplete="nickname" />
+          </div>
+          <div class="auth-field">
+            <label for="auth-email">Email</label>
+            <input id="auth-email" type="email" required placeholder="pilot@example.com" autocomplete="email" />
+          </div>
+          <div class="auth-field">
+            <label for="auth-password">Password</label>
+            <input id="auth-password" type="password" required minlength="8" placeholder="At least 8 characters" autocomplete="current-password" />
+          </div>
+          <div id="auth-error" class="auth-error hidden"></div>
+          <button id="btn-auth-submit" type="submit" class="gps-btn">Sign In &amp; Enter Cockpit</button>
+        </form>
+
+        <div class="divider"><span>or continue with Gmail</span></div>
+        <button id="btn-google-auth" type="button" class="google-btn">
+          <span class="google-g">G</span>
+          <span>Continue with Google (Gmail)</span>
+        </button>
+        <div id="google-hint" class="google-hint hidden"></div>
+      </div>
+    </div>
+
+    <!-- Base Selection Overlay (shown after sign-in only if account has no territories yet) -->
+    <div id="spawn-modal" class="spawn-modal hidden">
       <div class="spawn-card">
         <div class="spawn-title">ESTABLISH HOME TERRITORY</div>
         <p class="spawn-desc">
-          Drop your geo-marker to carve a natural ~25 km² home territory along real roads, rivers, and coastlines. Open a second tab to fly together live!
+          Drop your geo-marker to carve a natural ~25 km² home territory along real roads, rivers, and coastlines. Your base and fleet are saved to your account!
         </p>
 
         <button id="btn-use-gps" class="gps-btn">📍 Use My Location (GPS)</button>
@@ -27,16 +70,16 @@
 
     <div class="hud-top-left">
       <div class="brand">
-        GLOBEJET
-        <span class="badge">M7B • LAND &amp; REPAIR</span>
-        <span class="online-badge" id="hud-online">CONNECTING…</span>
+        JETZONE
+        <span class="badge">M8 • PERSISTENT ACCOUNTS</span>
+        <span class="online-badge" id="hud-online">SIGN IN</span>
       </div>
       <div class="telemetry" id="telemetry">
         <span>PILOT <strong id="hud-pilot">—</strong></span>
         <span>ZONES <strong id="hud-zones">0</strong></span>
         <span>JET <strong id="hud-jet">—</strong></span>
         <span>HP <strong id="hud-hp" class="hp-good">100/100</strong></span>
-        <span>STATE <strong id="hud-state">SETUP</strong></span>
+        <span>STATE <strong id="hud-state">LOGIN</strong></span>
         <span>SPD <strong id="hud-speed">0 km/h</strong></span>
         <span>HDG <strong id="hud-heading">0° N</strong></span>
         <span>AMMO <strong id="hud-ammo">40/40</strong></span>
@@ -63,6 +106,9 @@
       </button>
       <button id="btn-add-wingman" class="hud-btn wingman-btn hidden" title="Spawn another friendly jet at base to test fleet switching">
         ＋ Add Wingman
+      </button>
+      <button id="btn-sign-out" class="hud-btn signout-btn hidden" title="Sign out (airborne jets will return to base and land)">
+        ⏻ Sign Out
       </button>
       <div class="btn-row">
         <button id="btn-zoom-in" class="hud-btn" title="Zoom in (+)">＋</button>

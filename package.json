@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && tsc -p tsconfig.worker.json && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.worker.json",
+    "deploy": "npm run build && npx wrangler deploy"
   },
   "dependencies": {
     "@types/ws": "^8.18.2",
@@ -15,8 +16,10 @@
     "ws": "^8.23.4"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
     "typescript": "^5.9.3",
     "vite": "^6.4.6",
-    "vitest": "^3.2.7"
+    "vitest": "^3.2.7",
+    "wrangler": "^4.176.0"
   }
 }

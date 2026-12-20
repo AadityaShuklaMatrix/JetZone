@@ -1,31 +1,30 @@
-# GlobeJet — Project Context
+# JetZone (GlobeJet) — Project Context
 
 ## What This Project Does
-GlobeJet is a browser-based multiplayer aerial combat and territory game over a real map of Earth. Players own natural map-snapped home territories (~24–26 km², capped at 30–32 km²) whose borders follow real roads, rivers, and coastlines, fly jets over a fast vector map, dogfight to capture enemy territories, land to repair, and command a multi-jet fleet.
+**JetZone (`jetzone.fun`)** is a browser-based multiplayer aerial combat and territory game over a real map of Earth. Players sign in to a persistent account, carve natural ~24–26 km² map-snapped territories along real roads, rivers, and coastlines, fly jets over a fast vector map, dogfight to capture enemy territories, land to repair, and command a multi-jet fleet.
 
 ## Key Files
-- `docs/superpowers/plans/2026-12-20-globejet.md` — Plain-English 12-milestone plan (Git commits compulsory).
+- `docs/superpowers/plans/2026-12-20-globejet.md` — Plain-English 13-milestone plan (Git commits compulsory).
 - `docs/superpowers/specs/2026-12-20-globejet-design.md` — Full gameplay and rules specification.
 - `GEMINI.md` — Workspace MapLibre 60 FPS camera and rendering guardrails.
-- `server/wsPlugin.ts` & `src/netProtocol.ts` — Vite-hosted WebSocket server (`/ws`) with authoritative flight sync, bullet hit detection (`5 HP/hit`, airborne-only), `TERRITORY_CAPTURED` ownership transfer + jet spawning, and `+10 HP/s` server-side base repair (`JET_REPAIR`).
-- `src/multiplayerClient.ts` — Auto-reconnecting browser WebSocket client.
-- `src/territoryRegion.ts` — Radial ray-snap algorithm carving natural ~24–26 km² (max 30.5 km²) territory polygons from map roads, rivers, and coastlines + `isPointInRing` check.
-- `src/flightModel.ts` & `src/flightInput.ts` — Pure jet flight physics (`100 HP`, 1,000 km/h cruise `75°/s`, Hold-to-Boost on `Space` up to `15s` at `3,000 km/h` `42°/s` with smooth recharge and `5s` cooldown only if drained to `0s`), autopilot waypoint + 5 km orbit, landing autopilot, and 10-minute pit-stop timer.
-- `src/weapons.ts` — Straight-line tangent bullets (`40` ammo, `+10/10s` refill, `4 km` range) + remote bullet simulation.
-- `src/flightCanvas.ts` — 60 FPS HiDPI canvas overlay drawing jets, green/amber/red health bars, repair pulses, hit flashes, `-5` sparks, explosion rings, contrails, targeting/landing lines, 5 km orbit rings, and gold/crimson tracers.
-- `src/mapController.ts` — Fast MapLibre vector map rendering multiple blue owned territories and red rival territories with drag-safe flight camera.
-- `src/main.ts`, `index.html`, `src/style.css` — Base setup modal, two-tab sync, fleet click controls, HP/zones telemetry, `LAND (L)` button, capture toasts, and total-wipeout respawn countdown.
+- `server/gameWorld.ts` — Pure, runtime-agnostic game simulation (`GameWorldCore`): accounts, sessions, persistent territories/jets, `33ms` bullet hit detection (`5 HP/hit`), `TERRITORY_CAPTURED`, `+10 HP/s` base repair, and server-side disconnect return-to-base landing autopilot.
+- `server/auth.ts` — Web Crypto API authentication (`PBKDF2-SHA256` email/password, `HttpOnly` session cookies, plus Google/Gmail OAuth 2.0 when `GOOGLE_CLIENT_ID` & `GOOGLE_CLIENT_SECRET` are set).
+- `server/wsPlugin.ts` — Local Vite dev plugin hosting `/api/auth/*` and `/ws` backed by `data/local-world.json`.
+- `worker/index.ts` & `wrangler.jsonc` — Cloudflare Worker + SQLite-backed `GameWorld` Durable Object serving `dist/` via Workers Static Assets, `/ws` via `WebSocketPair` (hibernating when idle), configured for `jetzone.fun`.
+- `src/netProtocol.ts` & `src/multiplayerClient.ts` — Shared message types and authenticated WebSocket client.
+- `src/territoryRegion.ts` — Radial ray-snap algorithm carving natural ~24–26 km² (max 30.5 km²) territory polygons.
+- `src/flightModel.ts`, `src/flightInput.ts`, `src/weapons.ts` — Pure jet flight physics (Hold-to-Boost, waypoint + 5 km orbit, landing autopilot, 10-min pit-stop timer) and tangent guns.
+- `src/flightCanvas.ts`, `src/mapController.ts`, `src/main.ts`, `index.html`, `src/style.css` — 60 FPS HiDPI canvas overlay, fast vector map, Sign-In / Create Account modal, HUD telemetry, and fleet click controls.
 
 ## Current Project State
-- **Milestones 1–7 (including 7A & 7B):** Complete, verified live across two browser tabs, committed.
-  - **Stage 7A:** Hold-to-Boost fuel meter, territory capture on airborne kill (flips blue, increments `ZONES`, deploys fresh parked `100 HP` jet), auto-switch to nearest surviving jet, and 15s wipeout respawn.
-  - **Stage 7B:** `LAND (L)` autopilot routes to the closest unoccupied owned territory; touching down makes the jet safe and repairs `+10 HP/s` authoritatively (`REPAIRING` → `PARKED`). Landing on a non-home owned territory starts a `10:00` pit-stop countdown (`PIT M:SS`) that auto-launches the jet back to its home base when it expires (or if that territory is captured).
-- **Dev server:** `npm run dev` at `http://127.0.0.1:5173/`; `npm run build` passes cleanly.
+- **Milestones 1–8 Complete & Verified Live:**
+  - **M8 (Accounts, Persistent World & Cloudflare Hosting):** Secure email/password auth + Google/Gmail OAuth support, `HttpOnly` session cookies, persistent territories & jets restored on login, server-side disconnect return-to-base landing autopilot, and Cloudflare Worker + SQLite Durable Object (`wrangler deploy --dry-run` verified at 10.3 KiB gzipped).
+- **Dev server:** `npm run dev` at `http://127.0.0.1:5173/`; `npm run build` (client + Worker typecheck + Vite bundle) passes cleanly.
 
 ## Git Status
-- **Branch:** `master` (clean working tree after Milestone 7 / Stage 7B commit).
+- **Branch:** `master` synced with `https://github.com/AadityaShuklaMatrix/JetZone.git`.
 
 ## Next Steps
-- Have the user test **Stage 7B** (`http://127.0.0.1:5173/`) and confirm landing, `+10 HP/s` base repair, and the 10-minute pit-stop timer feel right.
-- **Milestone 8 (Missiles & Active Combat Rules):** Add tracking missiles (`4` capacity, `+1/20s`, `35 HP`, `15 km`, `±15°` cone) and the `30s` Active Combat timer (blocks `LAND` while in active combat).
-- **Milestone 9 (Leave & Disconnect Protocol):** Cruise return-to-base vs. active-combat territory forfeit to the last living opponent in the 30s combat log.
+- Deploy to Cloudflare with `npm run deploy` (and optionally set `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` via `npx wrangler secret put` for Gmail Sign-In).
+- **Milestone 9 (Missiles & Active Combat Rules):** Add tracking missiles (`4` capacity, `+1/20s`, `35 HP`, `15 km`, `±15°` cone) and `30s` Active Combat timer (blocks `LAND` while in active combat).
+- **Milestone 10 (Leave & Disconnect Rules — Combat Forfeit):** Extend disconnect/leave so leaving during active combat forfeits the main jet's territory to the last living opponent in the 30s combat log.

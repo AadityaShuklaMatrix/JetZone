@@ -29,7 +29,7 @@ import {
   stepGun,
 } from './weapons';
 import { MultiplayerClient } from './multiplayerClient';
-import type { NetJetState, NetTerritory } from './netProtocol';
+import type { AuthMeResponse, AuthUser, NetJetState, NetTerritory } from './netProtocol';
 
 interface LocalJet {
   id: string;
@@ -62,6 +62,19 @@ interface RemoteJet {
   lastPacketMs: number;
 }
 
+const authModal = document.getElementById('auth-modal')!;
+const tabSignin = document.getElementById('tab-signin') as HTMLButtonElement;
+const tabRegister = document.getElementById('tab-register') as HTMLButtonElement;
+const authForm = document.getElementById('auth-form') as HTMLFormElement;
+const authCallsignWrap = document.getElementById('auth-callsign-wrap')!;
+const authCallsignInput = document.getElementById('auth-callsign') as HTMLInputElement;
+const authEmailInput = document.getElementById('auth-email') as HTMLInputElement;
+const authPasswordInput = document.getElementById('auth-password') as HTMLInputElement;
+const authErrorEl = document.getElementById('auth-error')!;
+const btnAuthSubmit = document.getElementById('btn-auth-submit') as HTMLButtonElement;
+const btnGoogleAuth = document.getElementById('btn-google-auth') as HTMLButtonElement;
+const googleHintEl = document.getElementById('google-hint')!;
+
 const spawnModal = document.getElementById('spawn-modal')!;
 const btnUseGps = document.getElementById('btn-use-gps') as HTMLButtonElement;
 const gpsStatus = document.getElementById('gps-status')!;
@@ -86,6 +99,7 @@ const btnOrientation = document.getElementById('btn-orientation')!;
 const orientationLabel = document.getElementById('orientation-label')!;
 const compassArrow = document.getElementById('compass-arrow')!;
 const btnAddWingman = document.getElementById('btn-add-wingman') as HTMLButtonElement;
+const btnSignOut = document.getElementById('btn-sign-out') as HTMLButtonElement;
 const btnZoomIn = document.getElementById('btn-zoom-in')!;
 const btnZoomOut = document.getElementById('btn-zoom-out')!;
 
@@ -113,6 +127,10 @@ let originRegion: { lat: number; lng: number; name: string } | null = null;
 let respawnCountdownSec = 0;
 let respawningInProgress = false;
 let combatToastTimer: number | null = null;
+let currentUser: AuthUser | null = null;
+let authMode: 'signin' | 'register' = 'signin';
+let googleAuthEnabled = false;
+let serverOnlineCount = 0;
 
 let cursorScreen: ScreenPoint | null = null;
 let cursorWorld: { lat: number; lng: number } | null = null;
@@ -145,16 +163,18 @@ function refreshTerritoryLayers(): void {
 }
 
 function updateOnlineBadge(): void {
-  if (!mp.isConnected()) {
-    hudOnline.textContent = 'OFFLINE';
+  if (!currentUser) {
+    hudOnline.textContent = 'SIGN IN';
     hudOnline.classList.remove('live');
     return;
   }
-  const remotePlayers = new Set<string>();
-  for (const t of remoteTerritories.values()) remotePlayers.add(t.ownerId);
-  for (const rj of remoteJets.values()) remotePlayers.add(rj.ownerId);
-  const totalOnline = remotePlayers.size + (ownedTerritories.size > 0 || respawnCountdownSec > 0 ? 1 : 0);
-  hudOnline.textContent = totalOnline > 0 ? `LIVE • ${totalOnline} ONLINE` : 'CONNECTED';
+  if (!mp.isConnected()) {
+    hudOnline.textContent = 'CONNECTING…';
+    hudOnline.classList.remove('live');
+    return;
+  }
+  const totalOnline = Math.max(1, serverOnlineCount);
+  hudOnline.textContent = `LIVE • ${totalOnline} ONLINE`;
   hudOnline.classList.add('live');
 }
 
@@ -252,8 +272,44 @@ function upsertRemoteJet(net: NetJetState): void {
   }
 }
 
+function hydrateLocalJetFromNet(net: NetJetState): LocalJet {
+  const jet = createParkedJet(net.lat, net.lng, net.headingDeg, net.landedTerritoryId ?? null);
+  jet.flying = net.flying;
+  jet.speedKmh = net.speedKmh;
+  jet.hp = net.hp ?? 100;
+  jet.maxHp = net.maxHp ?? 100;
+  jet.pitStopTimerSec = net.pitStopTimerSec ?? null;
+  jet.boostPhase = net.boostPhase ?? 'ready';
+  jet.boostTimerSec = net.boostTimerSec ?? 0;
+  jet.boostFuelSec =
+    jet.boostPhase === 'cooldown'
+      ? 0
+      : Math.min(BOOST_DURATION_SEC, Math.max(0, net.boostTimerSec || BOOST_DURATION_SEC));
+  jet.waypoint = net.waypoint ? { ...net.waypoint } : null;
+  if (net.waypoint && net.waypoint.phase === 'landing') {
+    jet.landingTargetTerritoryId = net.parentTerritoryId;
+  }
+  if (jet.flying) {
+    jet.trail = [{ lat: net.lat, lng: net.lng }];
+  }
+  return {
+    id: net.id,
+    label: net.label,
+    parentTerritoryId: net.parentTerritoryId,
+    jet,
+    gun: createGunState(),
+    hitFlashSec: 0,
+    lastSentMs: performance.now(),
+    lastSentTurnAxis: 0,
+    lastSentFlying: jet.flying,
+    lastSentBoostPhase: jet.boostPhase,
+    lastSentWaypointKey: waypointKey(jet),
+  };
+}
+
 const mp = new MultiplayerClient({
   onWelcome: (msg) => {
+    serverOnlineCount = msg.onlineCount;
     hudPilot.textContent = msg.callsign;
     remoteTerritories.clear();
     remoteJets.clear();
@@ -263,10 +319,57 @@ const mp = new MultiplayerClient({
     for (const j of msg.jets) {
       upsertRemoteJet(j);
     }
+
+    // Restore persistent account territories & jets if this pilot already has a base
+    if (msg.ownTerritories.length > 0) {
+      ownedTerritories.clear();
+      for (const t of msg.ownTerritories) {
+        ownedTerritories.set(t.id, t);
+      }
+      const firstTerr = msg.ownTerritories[0];
+      originRegion = {
+        lat: firstTerr.centerLat,
+        lng: firstTerr.centerLng,
+        name: firstTerr.name,
+      };
+      nextTerritorySeq = Math.max(nextTerritorySeq, msg.ownTerritories.length + 1);
+
+      ownedJets.length = 0;
+      for (const j of msg.ownJets) {
+        const local = hydrateLocalJetFromNet(j);
+        if (local.jet.waypoint?.phase === 'landing') {
+          const home = ownedTerritories.get(local.parentTerritoryId) ?? firstTerr;
+          local.jet.landingTargetTerritoryId = home.id;
+        }
+        ownedJets.push(local);
+      }
+      nextLocalJetNum = Math.max(nextLocalJetNum, ownedJets.length + 1);
+      mainJetId = ownedJets[0]?.id ?? null;
+
+      spawnModal.classList.add('hidden');
+      respawnOverlay.classList.add('hidden');
+      const main = getMainLocalJet();
+      if (main) {
+        cameraBearingDeg = 0;
+        mapController.jumpToLocation(main.jet.lng, main.jet.lat, 12.2, 0);
+        mapController.setFollowing(true);
+      }
+      updateFlightControlsUI();
+      showCombatToast(
+        `Welcome back, ${msg.callsign}! Restored ${ownedTerritories.size} zone${ownedTerritories.size === 1 ? '' : 's'} & ${ownedJets.length} jet${ownedJets.length === 1 ? '' : 's'}.`,
+        true
+      );
+    } else if (ownedTerritories.size === 0 && respawnCountdownSec <= 0) {
+      spawnModal.classList.remove('hidden');
+      btnUseGps.disabled = false;
+      gpsStatus.textContent = '';
+    }
+
     refreshTerritoryLayers();
     updateOnlineBadge();
   },
   onPlayerJoined: (msg) => {
+    serverOnlineCount = msg.onlineCount;
     remoteTerritories.set(msg.territory.id, msg.territory);
     for (const j of msg.jets) {
       upsertRemoteJet(j);
@@ -438,14 +541,9 @@ const mp = new MultiplayerClient({
 
     updateOnlineBadge();
   },
-  onPlayerLeft: (playerId) => {
-    for (const [tid, t] of remoteTerritories) {
-      if (t.ownerId === playerId) remoteTerritories.delete(tid);
-    }
-    for (const [jetId, rj] of remoteJets) {
-      if (rj.ownerId === playerId) remoteJets.delete(jetId);
-    }
-    refreshTerritoryLayers();
+  onPlayerLeft: (_playerId, onlineCount) => {
+    // Territories & jets persist while disconnected; airborne jets fly home on server autopilot
+    serverOnlineCount = onlineCount;
     updateOnlineBadge();
   },
   onStatusChange: () => {
@@ -1365,6 +1463,150 @@ function frame(nowMs: number): void {
 
   requestAnimationFrame(frame);
 }
+
+function setAuthError(message: string | null): void {
+  if (!message) {
+    authErrorEl.textContent = '';
+    authErrorEl.classList.add('hidden');
+  } else {
+    authErrorEl.textContent = message;
+    authErrorEl.classList.remove('hidden');
+  }
+}
+
+function setAuthMode(mode: 'signin' | 'register'): void {
+  authMode = mode;
+  tabSignin.classList.toggle('active', mode === 'signin');
+  tabSignin.setAttribute('aria-selected', String(mode === 'signin'));
+  tabRegister.classList.toggle('active', mode === 'register');
+  tabRegister.setAttribute('aria-selected', String(mode === 'register'));
+  authCallsignWrap.classList.toggle('hidden', mode === 'signin');
+  authPasswordInput.autocomplete = mode === 'signin' ? 'current-password' : 'new-password';
+  btnAuthSubmit.textContent =
+    mode === 'signin' ? 'Sign In & Enter Cockpit' : 'Create Account & Play';
+  setAuthError(null);
+}
+
+function enterAuthenticatedSession(user: AuthUser): void {
+  currentUser = user;
+  hudPilot.textContent = user.callsign;
+  authModal.classList.add('hidden');
+  btnSignOut.classList.remove('hidden');
+  setAuthError(null);
+  updateOnlineBadge();
+  mp.connect();
+}
+
+function resetToSignedOut(): void {
+  mp.disconnect();
+  currentUser = null;
+  serverOnlineCount = 0;
+  ownedTerritories.clear();
+  remoteTerritories.clear();
+  ownedJets.length = 0;
+  remoteJets.clear();
+  remoteBullets.length = 0;
+  mainJetId = null;
+  targetingJetId = null;
+  respawnCountdownSec = 0;
+  respawnOverlay.classList.add('hidden');
+  spawnModal.classList.add('hidden');
+  btnSignOut.classList.add('hidden');
+  authModal.classList.remove('hidden');
+  hudPilot.textContent = '—';
+  hudJet.textContent = '—';
+  hudState.textContent = 'LOGIN';
+  refreshTerritoryLayers();
+  updateFlightControlsUI();
+  updateOnlineBadge();
+}
+
+tabSignin.addEventListener('click', () => setAuthMode('signin'));
+tabRegister.addEventListener('click', () => setAuthMode('register'));
+
+authForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  setAuthError(null);
+  btnAuthSubmit.disabled = true;
+
+  const endpoint = authMode === 'signin' ? '/api/auth/login' : '/api/auth/register';
+  const body =
+    authMode === 'signin'
+      ? { email: authEmailInput.value.trim(), password: authPasswordInput.value }
+      : {
+          email: authEmailInput.value.trim(),
+          password: authPasswordInput.value,
+          callsign: authCallsignInput.value.trim(),
+        };
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = (await res.json()) as Partial<AuthMeResponse> & { error?: string };
+    if (!res.ok || !data.user) {
+      setAuthError(data.error || 'Authentication failed. Please try again.');
+      return;
+    }
+    authPasswordInput.value = '';
+    enterAuthenticatedSession(data.user);
+  } catch {
+    setAuthError('Unable to reach server. Please check your connection.');
+  } finally {
+    btnAuthSubmit.disabled = false;
+  }
+});
+
+btnGoogleAuth.addEventListener('click', () => {
+  if (!googleAuthEnabled) {
+    googleHintEl.textContent =
+      'Gmail Sign-In requires GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET on the server (or Cloudflare Worker secrets). Use email & password above to play right away.';
+    googleHintEl.classList.remove('hidden');
+    return;
+  }
+  window.location.href = '/api/auth/google';
+});
+
+btnSignOut.addEventListener('click', async () => {
+  btnSignOut.blur();
+  try {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+  } catch {
+    // Ignore network error on logout
+  }
+  resetToSignedOut();
+  showCombatToast('Signed out — any airborne jets are flying back to base to land.');
+});
+
+async function bootstrapAuth(): Promise<void> {
+  const params = new URLSearchParams(window.location.search);
+  const authError = params.get('authError');
+  if (authError) {
+    setAuthError(`Google Sign-In failed (${authError.replace(/_/g, ' ')}). Please try again.`);
+    window.history.replaceState({}, '', window.location.pathname);
+  }
+
+  try {
+    const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
+    const data = (await res.json()) as AuthMeResponse;
+    googleAuthEnabled = Boolean(data.googleEnabled);
+    if (data.authenticated && data.user) {
+      enterAuthenticatedSession(data.user);
+    } else {
+      authModal.classList.remove('hidden');
+      spawnModal.classList.add('hidden');
+      updateOnlineBadge();
+    }
+  } catch {
+    authModal.classList.remove('hidden');
+    setAuthError('Connecting to server… refresh if this persists.');
+  }
+}
+
+void bootstrapAuth();
 
 requestAnimationFrame(frame);
 

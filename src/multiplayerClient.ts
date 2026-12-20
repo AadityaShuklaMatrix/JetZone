@@ -17,7 +17,7 @@ export interface MultiplayerCallbacks {
   onJetHit: (hit: NetJetHitEvent) => void;
   onJetRepair: (repair: NetJetRepairEvent) => void;
   onTerritoryCaptured: (capture: NetTerritoryCapturedEvent) => void;
-  onPlayerLeft: (playerId: string) => void;
+  onPlayerLeft: (playerId: string, onlineCount: number) => void;
   onStatusChange?: (connected: boolean) => void;
 }
 
@@ -25,7 +25,7 @@ export class MultiplayerClient {
   private ws: WebSocket | null = null;
   private callbacks: MultiplayerCallbacks;
   private reconnectTimer: number | null = null;
-  private destroyed = false;
+  private shouldReconnect = false;
   private connected = false;
   private lastJoinPayload: Extract<ClientMessage, { type: 'JOIN' }> | null = null;
 
@@ -34,15 +34,43 @@ export class MultiplayerClient {
 
   constructor(callbacks: MultiplayerCallbacks) {
     this.callbacks = callbacks;
-    this.connect();
   }
 
   public isConnected(): boolean {
     return this.connected;
   }
 
-  private connect(): void {
-    if (this.destroyed) return;
+  public connect(): void {
+    this.shouldReconnect = true;
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+    this.openSocket();
+  }
+
+  public disconnect(): void {
+    this.shouldReconnect = false;
+    this.lastJoinPayload = null;
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws) {
+      const sock = this.ws;
+      this.ws = null;
+      sock.close();
+    }
+    this.connected = false;
+    this.playerId = '';
+    this.callbacks.onStatusChange?.(false);
+  }
+
+  private openSocket(): void {
+    if (!this.shouldReconnect) return;
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${protocol}//${window.location.host}/ws`;
 
@@ -50,6 +78,7 @@ export class MultiplayerClient {
     this.ws = ws;
 
     ws.addEventListener('open', () => {
+      if (this.ws !== ws) return;
       this.connected = true;
       this.callbacks.onStatusChange?.(true);
       if (this.lastJoinPayload) {
@@ -90,16 +119,18 @@ export class MultiplayerClient {
           this.callbacks.onTerritoryCaptured(msg.capture);
           break;
         case 'PLAYER_LEFT':
-          this.callbacks.onPlayerLeft(msg.playerId);
+          this.callbacks.onPlayerLeft(msg.playerId, msg.onlineCount);
           break;
       }
     });
 
     ws.addEventListener('close', () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
       this.connected = false;
       this.callbacks.onStatusChange?.(false);
-      if (!this.destroyed) {
-        this.reconnectTimer = window.setTimeout(() => this.connect(), 1500);
+      if (this.shouldReconnect) {
+        this.reconnectTimer = window.setTimeout(() => this.openSocket(), 1500);
       }
     });
 
@@ -138,10 +169,6 @@ export class MultiplayerClient {
   }
 
   public destroy(): void {
-    this.destroyed = true;
-    if (this.reconnectTimer !== null) {
-      clearTimeout(this.reconnectTimer);
-    }
-    this.ws?.close();
+    this.disconnect();
   }
 }
