@@ -3,6 +3,7 @@ import { TerrainMapController } from './mapController';
 import {
   activateBoost,
   BOOST_TURN_RATE_DEG_PER_SEC,
+  COOLDOWN_TURN_RATE_DEG_PER_SEC,
   createParkedJet,
   CRUISE_TURN_RATE_DEG_PER_SEC,
   JetState,
@@ -13,7 +14,7 @@ import {
   wrapHeadingDeg,
 } from './flightModel';
 import { FlightInput } from './flightInput';
-import { FlightCanvasOverlay, RenderJetItem, ScreenPoint } from './flightCanvas';
+import { FlightCanvasOverlay, HitEffect, RenderJetItem, ScreenPoint } from './flightCanvas';
 import {
   buildMapSnappedTerritory,
   FALLBACK_REGIONS,
@@ -36,6 +37,7 @@ interface LocalJet {
   label: string;
   jet: JetState;
   gun: GunState;
+  hitFlashSec: number;
   lastSentMs: number;
   lastSentTurnAxis: -1 | 0 | 1;
   lastSentFlying: boolean;
@@ -55,6 +57,7 @@ interface RemoteJet {
   targetSpeedKmh: number;
   turnRateDegPerSec: number;
   muzzleFlashSec: number;
+  hitFlashSec: number;
   lastPacketMs: number;
 }
 
@@ -66,11 +69,13 @@ const regionGrid = document.getElementById('region-grid')!;
 const hudOnline = document.getElementById('hud-online')!;
 const hudPilot = document.getElementById('hud-pilot')!;
 const hudJet = document.getElementById('hud-jet')!;
+const hudHp = document.getElementById('hud-hp')!;
 const hudState = document.getElementById('hud-state')!;
 const hudBase = document.getElementById('hud-base')!;
 const hudSpeed = document.getElementById('hud-speed')!;
 const hudHeading = document.getElementById('hud-heading')!;
 const hudAmmo = document.getElementById('hud-ammo')!;
+const combatToast = document.getElementById('combat-toast')!;
 
 const btnCenterJet = document.getElementById('btn-center-jet')!;
 const centerLabel = document.getElementById('center-label')!;
@@ -96,6 +101,20 @@ let nextLocalJetNum = 1;
 const remoteTerritories = new Map<string, NetTerritory>();
 const remoteJets = new Map<string, RemoteJet>();
 const remoteBullets: Bullet[] = [];
+const hitEffects: HitEffect[] = [];
+let combatToastTimer: number | null = null;
+
+function showCombatToast(message: string): void {
+  combatToast.textContent = message;
+  combatToast.classList.remove('hidden');
+  if (combatToastTimer !== null) {
+    clearTimeout(combatToastTimer);
+  }
+  combatToastTimer = window.setTimeout(() => {
+    combatToast.classList.add('hidden');
+    combatToastTimer = null;
+  }, 2600);
+}
 
 let homeTerritory: TerritoryRegion | null = null;
 let cursorScreen: ScreenPoint | null = null;
@@ -149,6 +168,29 @@ flightInput.bindSteerButton(btnBankRight, 1);
 flightInput.bindFireButton(btnFire);
 
 function upsertRemoteJet(net: NetJetState): void {
+  // Handle server-authoritative reset for one of our own jets (e.g. respawned at base)
+  if (net.ownerId === mp.playerId) {
+    const own = ownedJets.find((j) => j.id === net.id);
+    if (own) {
+      own.jet.lat = net.lat;
+      own.jet.lng = net.lng;
+      own.jet.headingDeg = net.headingDeg;
+      own.jet.speedKmh = net.speedKmh;
+      own.jet.flying = net.flying;
+      own.jet.hp = net.hp;
+      own.jet.maxHp = net.maxHp;
+      own.jet.boostPhase = net.boostPhase;
+      own.jet.boostTimerSec = net.boostTimerSec;
+      own.jet.waypoint = net.waypoint;
+      own.jet.trail = [];
+      own.lastSentFlying = net.flying;
+      if (own.id === mainJetId) {
+        updateFlightControlsUI();
+      }
+    }
+    return;
+  }
+
   const existing = remoteJets.get(net.id);
   const now = performance.now();
 
@@ -156,6 +198,8 @@ function upsertRemoteJet(net: NetJetState): void {
     const jet = createParkedJet(net.lat, net.lng, net.headingDeg);
     jet.flying = net.flying;
     jet.speedKmh = net.speedKmh;
+    jet.hp = net.hp ?? 100;
+    jet.maxHp = net.maxHp ?? 100;
     jet.boostPhase = net.boostPhase;
     jet.boostTimerSec = net.boostTimerSec;
     jet.waypoint = net.waypoint;
@@ -174,6 +218,7 @@ function upsertRemoteJet(net: NetJetState): void {
       targetSpeedKmh: net.speedKmh,
       turnRateDegPerSec: net.turnRateDegPerSec,
       muzzleFlashSec: 0,
+      hitFlashSec: 0,
       lastPacketMs: now,
     });
     return;
@@ -186,6 +231,8 @@ function upsertRemoteJet(net: NetJetState): void {
   existing.ownerCallsign = net.ownerCallsign;
   existing.label = `${net.ownerCallsign} • ${net.label}`;
   existing.jet.flying = net.flying;
+  existing.jet.hp = net.hp ?? existing.jet.hp;
+  existing.jet.maxHp = net.maxHp ?? existing.jet.maxHp;
   existing.jet.boostPhase = net.boostPhase;
   existing.jet.boostTimerSec = net.boostTimerSec;
   existing.jet.waypoint = net.waypoint;
@@ -196,12 +243,13 @@ function upsertRemoteJet(net: NetJetState): void {
   existing.turnRateDegPerSec = net.turnRateDegPerSec;
   existing.lastPacketMs = now;
 
-  // Snap immediately if far away (e.g. initial teleport), otherwise smooth-blend
+  // Snap immediately if far away (e.g. initial teleport or base respawn), otherwise smooth-blend
   if (approxDistanceKm(existing.jet.lat, existing.jet.lng, net.lat, net.lng) > 2.5) {
     existing.jet.lat = net.lat;
     existing.jet.lng = net.lng;
     existing.jet.headingDeg = net.headingDeg;
     existing.jet.speedKmh = net.speedKmh;
+    existing.jet.trail = existing.jet.flying ? [{ lat: net.lat, lng: net.lng }] : [];
   }
 }
 
@@ -236,6 +284,38 @@ const mp = new MultiplayerClient({
     const rj = remoteJets.get(shot.jetId);
     if (rj) {
       rj.muzzleFlashSec = 0.06;
+    }
+  },
+  onJetHit: (hit) => {
+    hitEffects.push({
+      lat: hit.hitLat,
+      lng: hit.hitLng,
+      damage: hit.damage,
+      destroyed: hit.destroyed,
+      ageSec: 0,
+      durationSec: hit.destroyed ? 0.65 : 0.45,
+    });
+
+    if (hit.targetOwnerId === mp.playerId) {
+      const own = ownedJets.find((j) => j.id === hit.jetId);
+      if (own) {
+        own.jet.hp = hit.hp;
+        own.jet.maxHp = hit.maxHp;
+        own.hitFlashSec = 0.2;
+      }
+      if (hit.destroyed) {
+        showCombatToast(`💥 ${hit.targetLabel} SHOT DOWN BY ${hit.attackerCallsign} — RESPAWNED AT BASE`);
+      }
+    } else {
+      const rj = remoteJets.get(hit.jetId);
+      if (rj) {
+        rj.jet.hp = hit.hp;
+        rj.jet.maxHp = hit.maxHp;
+        rj.hitFlashSec = 0.2;
+      }
+      if (hit.destroyed) {
+        showCombatToast(`🎯 ${hit.attackerCallsign} SHOT DOWN ${hit.targetCallsign} • ${hit.targetLabel}!`);
+      }
     }
   },
   onPlayerLeft: (playerId) => {
@@ -305,6 +385,8 @@ function serializeLocalJet(
     speedKmh: local.jet.speedKmh,
     turnRateDegPerSec,
     flying: local.jet.flying,
+    hp: local.jet.hp,
+    maxHp: local.jet.maxHp,
     boostPhase: local.jet.boostPhase,
     boostTimerSec: local.jet.boostTimerSec,
     waypoint: local.jet.waypoint ? { ...local.jet.waypoint } : null,
@@ -314,7 +396,11 @@ function serializeLocalJet(
 
 function sendLocalJetSnapshot(local: LocalJet, turnAxis: -1 | 0 | 1): void {
   const rate =
-    local.jet.boostPhase === 'boosting' ? BOOST_TURN_RATE_DEG_PER_SEC : CRUISE_TURN_RATE_DEG_PER_SEC;
+    local.jet.boostPhase === 'boosting'
+      ? BOOST_TURN_RATE_DEG_PER_SEC
+      : local.jet.boostPhase === 'cooldown'
+        ? COOLDOWN_TURN_RATE_DEG_PER_SEC
+        : CRUISE_TURN_RATE_DEG_PER_SEC;
   const turnRate = local.jet.flying ? turnAxis * rate : 0;
   mp.sendJetUpdate(serializeLocalJet(local, turnRate));
   local.lastSentMs = performance.now();
@@ -423,6 +509,7 @@ function createOwnedJetAt(lat: number, lng: number, headingDeg = 0): LocalJet {
     label: `J${num}`,
     jet: createParkedJet(lat, lng, headingDeg),
     gun: createGunState(),
+    hitFlashSec: 0,
     lastSentMs: 0,
     lastSentTurnAxis: 0,
     lastSentFlying: false,
@@ -784,6 +871,7 @@ window.addEventListener('keydown', (e) => {
 function stepRemoteJets(dt: number): void {
   for (const rj of remoteJets.values()) {
     rj.muzzleFlashSec = Math.max(0, rj.muzzleFlashSec - dt);
+    rj.hitFlashSec = Math.max(0, rj.hitFlashSec - dt);
 
     const jet = rj.jet;
     if (!jet.flying) {
@@ -843,6 +931,7 @@ function frame(nowMs: number): void {
   const allBullets: Bullet[] = [];
 
   for (const local of ownedJets) {
+    local.hitFlashSec = Math.max(0, local.hitFlashSec - dt);
     const isMain = local.id === mainJetId;
     const localTurn: -1 | 0 | 1 = isMain ? turnAxis : 0;
     stepJet(local.jet, localTurn, dt);
@@ -876,11 +965,17 @@ function frame(nowMs: number): void {
     }
   }
 
-  // 2. Step remote jets & remote bullets
+  // 2. Step remote jets, remote bullets, and hit effects
   stepRemoteJets(dt);
   stepBullets(remoteBullets, dt);
   for (const b of remoteBullets) {
     allBullets.push(b);
+  }
+  for (let i = hitEffects.length - 1; i >= 0; i--) {
+    hitEffects[i].ageSec += dt;
+    if (hitEffects[i].ageSec >= hitEffects[i].durationSec) {
+      hitEffects.splice(i, 1);
+    }
   }
 
   const main = getMainLocalJet();
@@ -928,6 +1023,9 @@ function frame(nowMs: number): void {
 
     // 4. Update telemetry HUD for main jet
     hudJet.textContent = `${main.label} (${ownedJets.length})`;
+    hudHp.textContent = `${Math.round(jet.hp)}/${jet.maxHp}`;
+    const hpRatio = jet.maxHp > 0 ? jet.hp / jet.maxHp : 0;
+    hudHp.className = hpRatio > 0.6 ? 'hp-good' : hpRatio > 0.3 ? 'hp-warn' : 'hp-low';
     const hdgRounded = Math.round(jet.headingDeg) % 360;
     if (targetingJetId) {
       const tJet = ownedJets.find((j) => j.id === targetingJetId);
@@ -972,6 +1070,7 @@ function frame(nowMs: number): void {
       isOwned: true,
       isMain: local.id === mainJetId,
       muzzleFlashSec: local.gun.muzzleFlashSec,
+      hitFlashSec: local.hitFlashSec,
     });
   }
   for (const rj of remoteJets.values()) {
@@ -982,6 +1081,7 @@ function frame(nowMs: number): void {
       isOwned: false,
       isMain: false,
       muzzleFlashSec: rj.muzzleFlashSec,
+      hitFlashSec: rj.hitFlashSec,
     });
   }
 
@@ -994,7 +1094,8 @@ function frame(nowMs: number): void {
       cursorScreen,
       cursorWorld,
     },
-    allBullets
+    allBullets,
+    hitEffects
   );
 
   requestAnimationFrame(frame);

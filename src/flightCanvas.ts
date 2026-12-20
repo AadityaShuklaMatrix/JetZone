@@ -13,6 +13,16 @@ export interface RenderJetItem {
   isOwned: boolean;
   isMain: boolean;
   muzzleFlashSec: number;
+  hitFlashSec: number;
+}
+
+export interface HitEffect {
+  lat: number;
+  lng: number;
+  damage: number;
+  destroyed: boolean;
+  ageSec: number;
+  durationSec: number;
 }
 
 export interface TargetingOverlayState {
@@ -53,7 +63,8 @@ export class FlightCanvasOverlay {
     cameraBearingDeg: number,
     project: (lng: number, lat: number) => ScreenPoint,
     targeting?: TargetingOverlayState,
-    bullets: Bullet[] = []
+    bullets: Bullet[] = [],
+    hitEffects: HitEffect[] = []
   ): void {
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -103,6 +114,11 @@ export class FlightCanvasOverlay {
         targeting?.selectedJetId === item.id
       );
     }
+
+    // 5. Hit sparks & explosion bursts on top
+    if (hitEffects.length > 0) {
+      this.drawHitEffects(ctx, hitEffects, project);
+    }
   }
 
   private drawSingleJet(
@@ -112,7 +128,7 @@ export class FlightCanvasOverlay {
     project: (lng: number, lat: number) => ScreenPoint,
     isTargetingSelected: boolean
   ): void {
-    const { jet, isOwned, isMain, label, muzzleFlashSec } = item;
+    const { jet, isOwned, isMain, label, muzzleFlashSec, hitFlashSec } = item;
     const pos = project(jet.lng, jet.lat);
 
     // Contrail behind airborne jet
@@ -216,10 +232,17 @@ export class FlightCanvasOverlay {
     }
 
     this.drawJetPath(ctx);
-    ctx.fillStyle = isOwned ? (isMain ? '#e2e8f0' : '#cbd5e1') : '#fecaca';
+    ctx.fillStyle =
+      hitFlashSec > 0
+        ? '#ffffff'
+        : isOwned
+          ? isMain
+            ? '#e2e8f0'
+            : '#cbd5e1'
+          : '#fecaca';
     ctx.fill();
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = isOwned ? '#0f172a' : '#7f1d1d';
+    ctx.lineWidth = hitFlashSec > 0 ? 2 : 1.5;
+    ctx.strokeStyle = hitFlashSec > 0 ? '#ef4444' : isOwned ? '#0f172a' : '#7f1d1d';
     ctx.stroke();
 
     // Wing accent stripes
@@ -259,6 +282,9 @@ export class FlightCanvasOverlay {
     if (isTargetingSelected) {
       this.drawSelectionRing(ctx, pos);
     }
+
+    // Visible health bar above every jet
+    this.drawHealthBar(ctx, pos.x, pos.y - 31, jet.hp, jet.maxHp);
 
     // Label pill below jet
     const pillText = !jet.flying
@@ -540,6 +566,79 @@ export class FlightCanvasOverlay {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, centerX, centerY + 0.5);
+    ctx.restore();
+  }
+
+  private drawHealthBar(
+    ctx: CanvasRenderingContext2D,
+    centerX: number,
+    centerY: number,
+    hp: number,
+    maxHp: number
+  ): void {
+    const ratio = Math.max(0, Math.min(1, maxHp > 0 ? hp / maxHp : 0));
+    const barW = 42;
+    const barH = 6;
+    const x = centerX - barW / 2;
+    const y = centerY - barH / 2;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 34, 0.88)';
+    ctx.beginPath();
+    ctx.roundRect(x - 1, y - 1, barW + 2, barH + 2, 4);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    if (ratio > 0) {
+      const fillColor =
+        ratio > 0.6 ? '#22c55e' : ratio > 0.3 ? '#f59e0b' : '#ef4444';
+      ctx.fillStyle = fillColor;
+      ctx.beginPath();
+      ctx.roundRect(x, y, Math.max(2, barW * ratio), barH, 3);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private drawHitEffects(
+    ctx: CanvasRenderingContext2D,
+    effects: HitEffect[],
+    project: (lng: number, lat: number) => ScreenPoint
+  ): void {
+    ctx.save();
+    for (const fx of effects) {
+      const t = Math.min(1, fx.ageSec / fx.durationSec);
+      const alpha = 1 - t;
+      const p = project(fx.lng, fx.lat);
+
+      if (fx.destroyed) {
+        const outerR = 10 + t * 42;
+        const grad = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, outerR);
+        grad.addColorStop(0, `rgba(255, 255, 255, ${(alpha * 0.95).toFixed(3)})`);
+        grad.addColorStop(0.4, `rgba(251, 146, 60, ${(alpha * 0.85).toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, outerR, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const sparkR = 6 + t * 16;
+        ctx.strokeStyle = `rgba(253, 224, 71, ${(alpha * 0.95).toFixed(3)})`;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, sparkR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.font = '800 11px system-ui, -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = `rgba(254, 202, 202, ${alpha.toFixed(3)})`;
+        ctx.fillText(`-${fx.damage}`, p.x, p.y - 14 - t * 18);
+      }
+    }
     ctx.restore();
   }
 

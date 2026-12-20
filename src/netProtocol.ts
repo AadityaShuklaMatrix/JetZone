@@ -22,6 +22,8 @@ export interface NetJetState {
   /** Instantaneous signed turn rate in deg/sec for smooth remote dead-reckoning */
   turnRateDegPerSec: number;
   flying: boolean;
+  hp: number;
+  maxHp: number;
   boostPhase: BoostPhase;
   boostTimerSec: number;
   waypoint: WaypointOrder | null;
@@ -35,6 +37,22 @@ export interface NetShotEvent {
   lng: number;
   headingDeg: number;
   speedKmh: number;
+  timestampMs: number;
+}
+
+export interface NetJetHitEvent {
+  jetId: string;
+  targetOwnerId: string;
+  targetCallsign: string;
+  targetLabel: string;
+  attackerOwnerId: string;
+  attackerCallsign: string;
+  damage: number;
+  hp: number;
+  maxHp: number;
+  destroyed: boolean;
+  hitLat: number;
+  hitLng: number;
   timestampMs: number;
 }
 
@@ -77,6 +95,10 @@ export type ServerMessage =
   | {
       type: 'SHOT_FIRED';
       shot: NetShotEvent;
+    }
+  | {
+      type: 'JET_HIT';
+      hit: NetJetHitEvent;
     }
   | {
       type: 'PLAYER_LEFT';

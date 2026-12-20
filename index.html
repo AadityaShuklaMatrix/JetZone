@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>GlobeJet — Milestone 5: Multiplayer & Fleet</title>
+    <title>GlobeJet — Milestone 6: Health Bars & Dogfight</title>
   </head>
   <body>
     <div id="map"></div>
@@ -28,12 +28,13 @@
     <div class="hud-top-left">
       <div class="brand">
         GLOBEJET
-        <span class="badge">M5 • MULTIPLAYER</span>
+        <span class="badge">M6 • DOGFIGHT</span>
         <span class="online-badge" id="hud-online">CONNECTING…</span>
       </div>
       <div class="telemetry" id="telemetry">
         <span>PILOT <strong id="hud-pilot">—</strong></span>
         <span>JET <strong id="hud-jet">—</strong></span>
+        <span>HP <strong id="hud-hp" class="hp-good">100/100</strong></span>
         <span>STATE <strong id="hud-state">SETUP</strong></span>
         <span>BASE <strong id="hud-base">—</strong></span>
         <span>SPD <strong id="hud-speed">0 km/h</strong></span>
@@ -41,6 +42,8 @@
         <span>AMMO <strong id="hud-ammo">40/40</strong></span>
       </div>
     </div>
+
+    <div id="combat-toast" class="combat-toast hidden"></div>
 
     <div class="hud-top-right">
       <button id="btn-center-jet" class="hud-btn center-btn following" title="Center camera on your main jet (C)">

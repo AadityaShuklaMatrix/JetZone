@@ -24,6 +24,9 @@ export interface JetState {
   flying: boolean;
   /** Visual roll/bank angle in degrees (-25..+25) */
   bankDeg: number;
+  /** Current and max hit points */
+  hp: number;
+  maxHp: number;
   /** Boost state machine */
   boostPhase: BoostPhase;
   /** Remaining seconds in the current boost or cooldown phase */
@@ -43,6 +46,8 @@ export const DEFAULT_ORBIT_RADIUS_KM = 5;
 
 export const CRUISE_TURN_RATE_DEG_PER_SEC = 75;
 export const BOOST_TURN_RATE_DEG_PER_SEC = 42;
+export const COOLDOWN_TURN_RATE_DEG_PER_SEC = 95;
+export const DEFAULT_MAX_HP = 100;
 
 const METERS_PER_DEG_LAT = 111_320;
 const MAX_TRAIL_POINTS = 90;
@@ -79,6 +84,8 @@ export function createParkedJet(lat = 37.7749, lng = -122.4194, headingDeg = 0):
     speedKmh: 0,
     flying: false,
     bankDeg: 0,
+    hp: DEFAULT_MAX_HP,
+    maxHp: DEFAULT_MAX_HP,
     boostPhase: 'ready',
     boostTimerSec: 0,
     waypoint: null,
@@ -162,9 +169,13 @@ export function stepJet(jet: JetState, turnAxis: -1 | 0 | 1, dtSec: number): voi
     jet.speedKmh = targetSpeedKmh;
   }
 
-  // Wider turns while boosting
+  // Wider turns while boosting, tighter turns while slowed in cooldown
   const turnRate =
-    jet.boostPhase === 'boosting' ? BOOST_TURN_RATE_DEG_PER_SEC : CRUISE_TURN_RATE_DEG_PER_SEC;
+    jet.boostPhase === 'boosting'
+      ? BOOST_TURN_RATE_DEG_PER_SEC
+      : jet.boostPhase === 'cooldown'
+        ? COOLDOWN_TURN_RATE_DEG_PER_SEC
+        : CRUISE_TURN_RATE_DEG_PER_SEC;
 
   // Manual steering cancels any locked waypoint immediately
   let effectiveTurnRatio = turnAxis as number;
