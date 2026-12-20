@@ -5,22 +5,15 @@ export type ViewMode = 'FLIGHT' | 'DEFCON';
 export type FlightCamOrientation = 'NOSE_UP' | 'NORTH_UP';
 
 /**
- * Google-Terrain-style physical relief map using free, key-free open tile sources:
- * - AWS Terrain Tiles (Terrarium DEM) for NW-lit shaded mountain/valley relief
- * - CARTO Voyager raster overlay for crisp roads, rivers, parks, cities & place labels
+ * Google-Terrain-style physical relief map using free, key-free raster tile sources:
+ * - Esri World Topo Map for crisp shaded relief, elevation contours, roads, rivers & labels
+ * - CARTO Voyager underneath as an instant reliable base fallback
  */
 function buildTerrainStyle(): StyleSpecification {
   return {
     version: 8,
     name: 'GlobeJet Terrain Relief',
     sources: {
-      'terrain-dem': {
-        type: 'raster-dem',
-        tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
-        tileSize: 256,
-        encoding: 'terrarium',
-        maxzoom: 15,
-      },
       'voyager-base': {
         type: 'raster',
         tiles: [
@@ -29,7 +22,16 @@ function buildTerrainStyle(): StyleSpecification {
           'https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
         ],
         tileSize: 256,
-        attribution: '© OpenStreetMap contributors © CARTO • Terrain: Mapzen/AWS',
+        attribution: '© OpenStreetMap contributors © CARTO',
+        maxzoom: 18,
+      },
+      'esri-topo': {
+        type: 'raster',
+        tiles: [
+          'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+        ],
+        tileSize: 256,
+        attribution: 'Tiles © Esri — Esri, DeLorme, NAVTEQ, USGS, Intermap, TomTom',
         maxzoom: 18,
       },
     },
@@ -44,21 +46,17 @@ function buildTerrainStyle(): StyleSpecification {
         type: 'raster',
         source: 'voyager-base',
         paint: {
-          'raster-opacity': 0.92,
-          'raster-saturation': 0.12,
-          'raster-contrast': 0.08,
+          'raster-opacity': 1,
         },
       },
       {
-        id: 'terrain-hillshade',
-        type: 'hillshade',
-        source: 'terrain-dem',
+        id: 'esri-topo-layer',
+        type: 'raster',
+        source: 'esri-topo',
         paint: {
-          'hillshade-exaggeration': 0.65,
-          'hillshade-shadow-color': '#495a4f',
-          'hillshade-highlight-color': '#fffdf5',
-          'hillshade-accent-color': '#788e74',
-          'hillshade-illumination-direction': 315,
+          'raster-opacity': 0.92,
+          'raster-saturation': 0.08,
+          'raster-contrast': 0.06,
         },
       },
     ],
@@ -110,7 +108,7 @@ export class MapController {
   private camOrientation: FlightCamOrientation = 'NOSE_UP';
   private ready = false;
   private pendingCenter: LatLng | null = null;
-  private mapClickCb: ((pos: LatLng) => void) | null = null;
+  private mapClickCb: ((pos: LatLng, screenPt: { x: number; y: number }) => void) | null = null;
 
   constructor(container: HTMLElement) {
     this.map = new maplibregl.Map({
@@ -141,12 +139,15 @@ export class MapController {
 
     this.map.on('click', e => {
       if (this.mapClickCb) {
-        this.mapClickCb({ lat: e.lngLat.lat, lng: e.lngLat.lng });
+        this.mapClickCb(
+          { lat: e.lngLat.lat, lng: e.lngLat.lng },
+          { x: e.point.x, y: e.point.y }
+        );
       }
     });
   }
 
-  onMapClick(cb: (pos: LatLng) => void): void {
+  onMapClick(cb: (pos: LatLng, screenPt: { x: number; y: number }) => void): void {
     this.mapClickCb = cb;
   }
 

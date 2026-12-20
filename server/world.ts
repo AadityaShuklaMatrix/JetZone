@@ -586,7 +586,8 @@ export class GameWorld {
     nowMs: number,
     initialMode: JetSnapshot['autopilotMode'],
     headingRad?: number,
-    waypoint: LatLng | null = null
+    waypoint: LatLng | null = null,
+    loiterWhenReached = initialMode === 'GO_TO_COORD'
   ): WorldNotification[] {
     if (jet.flying) return [];
     const origin = getSquareCenter(jet.landedSquareId ?? jet.parentSquareId);
@@ -601,7 +602,7 @@ export class GameWorld {
       heading0: heading,
       turnDir: 0,
       waypoint,
-      loiterWhenReached: initialMode === 'GO_TO_COORD',
+      loiterWhenReached,
       boostState0: 'NONE',
       boostFuel0: 1.0,
       overheatLeft0Ms: 0,
@@ -669,7 +670,8 @@ export class GameWorld {
             t,
             jet.id === player.mainJetId ? 'MANUAL' : 'GO_TO_COORD',
             brg,
-            event.target
+            event.target,
+            true
           );
         }
         const isMain = jet.id === player.mainJetId;
@@ -677,7 +679,7 @@ export class GameWorld {
         jet.segment = rebakeSegmentAt(jet.segment, t, {
           turnDir: 0,
           waypoint: event.target,
-          loiterWhenReached: !isMain,
+          loiterWhenReached: true,
         });
         this.getJetMeta(jet.id).landingTargetSquareId = null;
         return [this.emitJetUpdate(jet, nowMs)];
@@ -1147,21 +1149,42 @@ export class GameWorld {
           const desiredOwned = this.squares.get(desiredSq)?.ownerId === jet.ownerId;
           const desiredOccupied = this.isSquareOccupied(desiredSq);
 
-          // If target runway became occupied or lost before arrival, reroute to closest unoccupied owned square
-          if (!desiredOwned || desiredOccupied) {
-            const altSq = this.pickClosestUnoccupiedSquare(jet.ownerId, curPos);
-            if (altSq) {
-              meta.landingTargetSquareId = altSq;
-              jet.segment = rebakeSegmentAt(jet.segment, nowMs, {
-                turnDir: 0,
-                waypoint: getSquareCenter(altSq),
-                loiterWhenReached: false,
-              });
-              changed = true;
+          // Only explicit LAND commands may pick/reroute to a different unoccupied owned airbase.
+          // RETURN_HOME must only ever land at the jet's own parentSquareId (stay airborne/loiter if occupied).
+          if (jet.autopilotMode === 'LANDING') {
+            if (!desiredOwned || desiredOccupied) {
+              const altSq = this.pickClosestUnoccupiedSquare(jet.ownerId, curPos);
+              if (altSq) {
+                meta.landingTargetSquareId = altSq;
+                jet.segment = rebakeSegmentAt(jet.segment, nowMs, {
+                  turnDir: 0,
+                  waypoint: getSquareCenter(altSq),
+                  loiterWhenReached: false,
+                });
+                changed = true;
+              }
+            } else if (isPointInSquare(curPos, desiredSq) && nowMs >= jet.combatUntilMs) {
+              notifications.push(...this.landJetAtSquare(jet, desiredSq, nowMs));
+              continue;
             }
-          } else if (isPointInSquare(curPos, desiredSq) && nowMs >= jet.combatUntilMs) {
-            notifications.push(...this.landJetAtSquare(jet, desiredSq, nowMs));
-            continue;
+          } else {
+            // RETURN_HOME: target strictly jet.parentSquareId
+            const homeSq = jet.parentSquareId;
+            const homeOwned = this.squares.get(homeSq)?.ownerId === jet.ownerId;
+            const homeOccupied = this.isSquareOccupied(homeSq);
+            if (!homeOwned || homeOccupied) {
+              if (!jet.segment.loiterWhenReached) {
+                jet.segment = rebakeSegmentAt(jet.segment, nowMs, {
+                  turnDir: 0,
+                  waypoint: getSquareCenter(homeSq),
+                  loiterWhenReached: true,
+                });
+                changed = true;
+              }
+            } else if (isPointInSquare(curPos, homeSq) && nowMs >= jet.combatUntilMs) {
+              notifications.push(...this.landJetAtSquare(jet, homeSq, nowMs));
+              continue;
+            }
           }
         }
       }

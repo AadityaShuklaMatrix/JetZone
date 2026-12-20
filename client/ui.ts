@@ -33,15 +33,18 @@ export class GameHUD {
   private lastRosterKey = '';
   private lastCommsKey = '';
   private lastModalKey = '';
+  private fleetPanelOpen = typeof window !== 'undefined' ? window.innerWidth >= 768 : true;
 
   private telSpeed!: HTMLElement;
   private telHp!: HTMLElement;
+  private telHpFill!: HTMLElement;
   private telBullets!: HTMLElement;
   private telMissiles!: HTMLElement;
   private telModeBadge!: HTMLElement;
   private telBoostFill!: HTMLElement;
   private telBoostLabel!: HTMLElement;
   private viewBtn!: HTMLButtonElement;
+  private fleetBtn!: HTMLButtonElement;
   private orientBtn!: HTMLButtonElement;
   private landBtn!: HTMLButtonElement;
   private takeoffBtn!: HTMLButtonElement;
@@ -72,7 +75,10 @@ export class GameHUD {
         <div class="top-bar">
           <div class="telemetry-panel">
             <div class="stat-chip"><span class="k">Speed</span><span class="v" id="tel-speed">0 km/h</span></div>
-            <div class="stat-chip"><span class="k">HP</span><span class="v" id="tel-hp">100</span></div>
+            <div class="stat-chip">
+              <span class="k">HP <span id="tel-hp">100</span></span>
+              <div class="hp-bar-wrap"><div class="hp-bar-fill" id="tel-hp-fill" style="width:100%"></div></div>
+            </div>
             <div class="stat-chip"><span class="k">Bullets</span><span class="v" id="tel-bullets">40/40</span></div>
             <div class="stat-chip"><span class="k">Missiles</span><span class="v" id="tel-missiles">4/4</span></div>
             <div class="stat-chip">
@@ -82,6 +88,7 @@ export class GameHUD {
             <span class="badge badge-cruise" id="tel-mode-badge">CRUISE</span>
           </div>
           <div class="top-actions">
+            <button class="btn" id="btn-fleet">FLEET</button>
             <button class="btn" id="btn-orient">NOSE-UP</button>
             <button class="btn btn-primary" id="btn-view">DEFCON MAP [M]</button>
             <button class="btn" id="btn-dev-bot" style="display:none;">+ TEST BOT</button>
@@ -115,12 +122,14 @@ export class GameHUD {
     this.hudWrapper = this.root.querySelector('#gj-hud')!;
     this.telSpeed = this.root.querySelector('#tel-speed')!;
     this.telHp = this.root.querySelector('#tel-hp')!;
+    this.telHpFill = this.root.querySelector('#tel-hp-fill')!;
     this.telBullets = this.root.querySelector('#tel-bullets')!;
     this.telMissiles = this.root.querySelector('#tel-missiles')!;
     this.telModeBadge = this.root.querySelector('#tel-mode-badge')!;
     this.telBoostFill = this.root.querySelector('#tel-boost-fill')!;
     this.telBoostLabel = this.root.querySelector('#tel-boost-lbl')!;
     this.viewBtn = this.root.querySelector('#btn-view')!;
+    this.fleetBtn = this.root.querySelector('#btn-fleet')!;
     this.orientBtn = this.root.querySelector('#btn-orient')!;
     this.landBtn = this.root.querySelector('#btn-land')!;
     this.takeoffBtn = this.root.querySelector('#btn-takeoff')!;
@@ -135,6 +144,10 @@ export class GameHUD {
     this.miniRadarCanvas = this.root.querySelector('#mini-radar-canvas');
 
     this.viewBtn.addEventListener('click', () => this.cb.toggleViewMode());
+    this.fleetBtn.addEventListener('click', () => {
+      this.fleetPanelOpen = !this.fleetPanelOpen;
+      this.lastRosterKey = '';
+    });
     this.orientBtn.addEventListener('click', () => this.cb.toggleOrientation());
     this.botBtn.addEventListener('click', () => this.cb.send({ type: 'DEV_SPAWN_BOT' }));
     this.root.querySelector('#btn-leave')!.addEventListener('click', () => this.cb.openLeaveModal());
@@ -301,8 +314,13 @@ export class GameHUD {
       : null;
 
     if (mainJet) {
+      const hpVal = Math.max(0, Math.min(GAME_CONFIG.MAX_HP, mainJet.snapshot.hp));
+      const hpPct = Math.round((hpVal / GAME_CONFIG.MAX_HP) * 100);
       this.telSpeed.textContent = `${Math.round(mainJet.speedKmh)} km/h`;
-      this.telHp.textContent = `${Math.round(mainJet.snapshot.hp)} HP`;
+      this.telHp.textContent = `${Math.round(hpVal)}/${GAME_CONFIG.MAX_HP}`;
+      this.telHpFill.style.width = `${hpPct}%`;
+      this.telHpFill.style.backgroundColor =
+        hpPct > 60 ? '#10b981' : hpPct > 30 ? '#f59e0b' : '#ef4444';
       this.telBullets.textContent = `${mainJet.snapshot.bullets}/${GAME_CONFIG.BULLET_MAX_AMMO}`;
       this.telMissiles.textContent = `${mainJet.snapshot.missiles}/${GAME_CONFIG.MISSILE_MAX_AMMO}`;
       this.telBoostFill.style.width = `${Math.round(mainJet.boostFuel * 100)}%`;
@@ -408,7 +426,8 @@ export class GameHUD {
   }
 
   private renderFleetRosterIfChanged(mode: ViewMode, serverNowMs: number): void {
-    if (mode !== 'DEFCON') {
+    this.fleetBtn.textContent = this.fleetPanelOpen ? 'HIDE FLEET' : 'FLEET';
+    if (!this.fleetPanelOpen) {
       if (this.lastRosterKey !== '') {
         this.fleetLayer.innerHTML = '';
         this.lastRosterKey = '';
@@ -430,6 +449,7 @@ export class GameHUD {
     }
 
     const key = JSON.stringify({
+      mode,
       main: this.store.mainJetId,
       sel: this.store.selectedJetId,
       sq: this.store.squares.size,
@@ -465,7 +485,8 @@ export class GameHUD {
               ${!isMain ? `<button class="btn btn-primary" data-act="control" data-id="${j.id}">Control</button>` : ''}
               ${!j.flying ? `<button class="btn" data-act="takeoff" data-id="${j.id}">Take Off</button>` : ''}
               ${!isMain ? `<button class="btn" data-act="follow" data-id="${j.id}">Follow</button>` : ''}
-              ${j.flying ? `<button class="btn" data-act="home" data-id="${j.id}">Return</button>` : ''}
+              ${j.flying ? `<button class="btn" data-act="land" data-id="${j.id}">Land</button>` : ''}
+              ${j.flying ? `<button class="btn" data-act="home" data-id="${j.id}">Home</button>` : ''}
               <button class="btn" data-act="focus" data-id="${j.id}">Locate</button>
             </div>
           </div>
@@ -494,12 +515,16 @@ export class GameHUD {
       .join('');
 
     this.fleetLayer.innerHTML = `
-      <div class="fleet-panel">
+      <div class="fleet-panel ${mode === 'FLIGHT' ? 'terrain-theme' : ''}">
         <h3>FLEET (${ownedJets.length}) • SQUARES (${mySquaresCount})</h3>
         ${fleetHtml || '<div class="hint-line">No active jets.</div>'}
         <h3 style="margin-top:12px;">RADAR CONTACTS (${enemyPlayers.size})</h3>
         ${enemyHtml || '<div class="hint-line">No enemy contacts inside radar.</div>'}
-        <div class="hint-line">Tip: Click the DEFCON map to fly the selected jet there.</div>
+        <div class="hint-line">${
+          mode === 'DEFCON'
+            ? 'Click an aircraft to control it, then click anywhere on the map to launch/fly there.'
+            : 'Click any owned aircraft to switch control. Use DEFCON Map [M] for coordinate autopilot.'
+        }</div>
       </div>
     `;
 
@@ -515,8 +540,10 @@ export class GameHUD {
           this.cb.send({ type: 'TAKEOFF', jetId: id });
         } else if (act === 'follow') {
           this.cb.send({ type: 'FLEET_ORDER', jetId: id, order: 'FOLLOW_MAIN' });
-        } else if (act === 'home') {
+        } else if (act === 'land') {
           this.cb.send({ type: 'LAND', jetId: id });
+        } else if (act === 'home') {
+          this.cb.send({ type: 'FLEET_ORDER', jetId: id, order: 'RETURN_HOME' });
         } else if (act === 'focus') {
           this.cb.selectJet(id);
           this.cb.focusJetOnMap(id);

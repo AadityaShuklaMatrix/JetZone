@@ -115,23 +115,52 @@ socket.onEvent(ev => {
 // Connect socket on page load so login submits instantaneously
 socket.connect();
 
-// Map click: set waypoint for main/selected jet (or plot return route during Leave dialog)
-mapCtrl.onMapClick(pos => {
+// Map click behavior:
+// 1. Leave route planning (when modal open & plotting)
+// 2. Clicking any owned aircraft (in EITHER Flight or DEFCON view) selects it as main jet (previous jet enters autopilot)
+// 3. Empty map click in Flight View: disabled (no turning or coordinate autopilot by clicking screen)
+// 4. Empty map click in DEFCON Map: selected aircraft takes off (if landed) and cruises to that coordinate
+mapCtrl.onMapClick((pos, screenPt) => {
   if (!store.playerId) return;
   if (store.leaveModalOpen && store.planningLeaveRoute) {
     store.leavePlanWaypoints.push(pos);
     return;
   }
-  const targetJetId =
-    mapCtrl.getViewMode() === 'DEFCON'
-      ? store.selectedJetId ?? store.mainJetId
-      : store.mainJetId;
+
+  // Hit-test owned aircraft near the click point (28 px radius)
+  const serverNow = store.getServerNow();
+  let clickedOwnedJetId: string | null = null;
+  let bestPxDist = 28;
+  for (const j of store.reconciler.getAllRenderedJets(serverNow)) {
+    if (j.snapshot.ownerId !== store.playerId) continue;
+    const pt = mapCtrl.project(j.pos);
+    const d = Math.hypot(pt.x - screenPt.x, pt.y - screenPt.y);
+    if (d <= bestPxDist) {
+      bestPxDist = d;
+      clickedOwnedJetId = j.snapshot.id;
+    }
+  }
+
+  if (clickedOwnedJetId) {
+    store.selectedJetId = clickedOwnedJetId;
+    if (clickedOwnedJetId !== store.mainJetId) {
+      socket.send({ type: 'SWITCH_MAIN_JET', jetId: clickedOwnedJetId });
+    }
+    return;
+  }
+
+  // Disable coordinate-based turning/autopilot in Flight View
+  if (mapCtrl.getViewMode() !== 'DEFCON') {
+    return;
+  }
+
+  const targetJetId = store.selectedJetId ?? store.mainJetId;
   if (!targetJetId) return;
   socket.send({
     type: 'SET_WAYPOINT',
     jetId: targetJetId,
     target: pos,
-    timestamp: store.getServerNow(),
+    timestamp: serverNow,
   });
 });
 

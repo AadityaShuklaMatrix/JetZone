@@ -442,15 +442,28 @@ export class CanvasOverlay {
         }
       }
 
-      // Enemy / fleet callsign + HP bar
-      if (!isMain) {
-        const barW = 34;
-        const hpRatio = Math.max(0, Math.min(1, j.snapshot.hp / GAME_CONFIG.MAX_HP));
-        ctx.fillStyle = 'rgba(0,0,0,0.65)';
-        ctx.fillRect(p.x - barW / 2, p.y + 18, barW, 4);
-        ctx.fillStyle = color;
-        ctx.fillRect(p.x - barW / 2, p.y + 18, barW * hpRatio, 4);
+      // Health bar beneath every jet (including player's own main jet)
+      const barW = isMain ? 42 : 34;
+      const barH = isMain ? 5 : 4;
+      const hpRatio = Math.max(0, Math.min(1, j.snapshot.hp / GAME_CONFIG.MAX_HP));
+      const hpColor =
+        isMine && hpRatio > 0.6
+          ? '#10b981'
+          : isMine && hpRatio > 0.3
+            ? '#f59e0b'
+            : isMine
+              ? '#ef4444'
+              : color;
+      ctx.fillStyle = 'rgba(0,0,0,0.72)';
+      ctx.fillRect(p.x - barW / 2, p.y + 18, barW, barH);
+      ctx.fillStyle = hpColor;
+      ctx.fillRect(p.x - barW / 2, p.y + 18, barW * hpRatio, barH);
+      ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+      ctx.lineWidth = 0.7;
+      ctx.strokeRect(p.x - barW / 2, p.y + 18, barW, barH);
 
+      // Enemy / fleet callsign plate
+      if (!isMain) {
         const distLabel =
           !isMine && mainJet ? ` ${distanceKm(mainJet.pos, j.pos).toFixed(1)}km` : '';
         ctx.fillStyle = isDefcon ? color : '#0f172a';

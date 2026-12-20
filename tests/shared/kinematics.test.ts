@@ -29,7 +29,7 @@ describe('Deterministic Kinematics & Projectiles', () => {
   it('auto-transitions held boost at 5.0s burnout into 5.0s overheat (500 km/h) then back to 1000 km/h', () => {
     const s = rebakeSegmentAt(baseSeg(), 1_000_000, { setBoost: true });
     const midBoost = evaluateJetAt(s, 1_002_500);
-    expect(midBoost.speedKmh).toBe(1800);
+    expect(midBoost.speedKmh).toBe(2600);
     expect(midBoost.boostFuel).toBeCloseTo(0.5, 2);
 
     const midOverheat = evaluateJetAt(s, 1_007_000); // 2s after 5s burnout

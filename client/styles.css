@@ -28,9 +28,15 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #02060d;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   color: var(--text);
+}
+
+html,
+body,
+#app,
+#map-container {
+  background: #02060d;
 }
 
 #map-container {
@@ -43,6 +49,7 @@ body,
   position: absolute;
   inset: 0;
   z-index: 2;
+  background: transparent;
   pointer-events: none;
 }
 
@@ -283,14 +290,21 @@ body,
   pointer-events: none;
 }
 
-/* Boost meter */
+/* Health & Boost meters */
+.hp-bar-wrap,
 .boost-bar-wrap {
   width: 96px;
   height: 8px;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.14);
   border-radius: 4px;
   overflow: hidden;
   margin-top: 2px;
+}
+
+.hp-bar-fill {
+  height: 100%;
+  background: #10b981;
+  transition: width 0.12s ease, background-color 0.15s ease;
 }
 
 .boost-bar-fill {
@@ -367,20 +381,26 @@ body,
   font-size: 0.78rem;
 }
 
-/* DEFCON Fleet Roster Sidebar */
+/* Fleet Roster Sidebar (shown in both Terrain & DEFCON views) */
 .fleet-panel {
   position: fixed;
   top: 76px;
   left: 12px;
   bottom: 86px;
-  width: min(280px, 84vw);
+  width: min(275px, 84vw);
   background: var(--bg-defcon);
+  backdrop-filter: blur(8px);
   border: 1px solid rgba(0, 255, 170, 0.35);
   border-radius: 10px;
   padding: 10px;
   overflow-y: auto;
   pointer-events: auto;
   font-family: var(--mono);
+}
+
+.fleet-panel.terrain-theme {
+  background: rgba(11, 18, 30, 0.86);
+  border-color: var(--border-glass);
 }
 
 .fleet-panel h3 {

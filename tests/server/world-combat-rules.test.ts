@@ -156,4 +156,72 @@ describe('Authoritative Combat, Territory Capture, Pit-Stops & Leave Rules', () 
     expect(world.getJet(jetId)!.flying).toBe(false);
     expect(world.getJet(jetId)!.landedSquareId).toBe(homeSq);
   });
+
+  it('never auto-lands on another airbase during RETURN_HOME when home square is occupied, and launches grounded jets on SET_WAYPOINT', () => {
+    const world = new GameWorld(new GameDatabase(':memory:'), 1_000_000);
+    const p1 = world.loginPlayer({ callsign: 'Owner', gps: { lat: 35, lng: 139 } }, 1_000_000);
+    const p2 = world.loginPlayer({ callsign: 'Target', gps: { lat: 35.045, lng: 139 } }, 1_000_000);
+    if (!p1.ok || !p2.ok) throw new Error('login failed');
+
+    const sqA = world.getJet(p1.player.mainJetId!)!.parentSquareId;
+    const sqB = world.getJet(p2.player.mainJetId!)!.parentSquareId;
+
+    // Capture sqB so Owner has 2 squares (sqA and sqB) and 2 jets (jetA and jetB)
+    world.handleClientEvent(p1.player.id, { type: 'TAKEOFF', jetId: p1.player.mainJetId! }, 1_000_000);
+    world.handleClientEvent(p2.player.id, { type: 'TAKEOFF', jetId: p2.player.mainJetId! }, 1_000_000);
+    world.handleClientEvent(
+      p1.player.id,
+      { type: 'SET_WAYPOINT', jetId: p1.player.mainJetId!, target: getSquareCenter(sqB) },
+      1_000_100
+    );
+    for (let t = 1_000_200; t <= 1_001_000; t += 100) world.stepWorld(t);
+    for (let i = 0; i < 3; i++) {
+      const t = 1_001_000 + i * 1_100;
+      world.handleClientEvent(p1.player.id, { type: 'FIRE', weapon: 'missile', count: 1 }, t);
+      for (let s = 100; s <= 1_100; s += 100) world.stepWorld(t + s);
+    }
+    for (let t = 1_004_400; t <= 1_030_000; t += 100) world.stepWorld(t);
+
+    const jetAId = p1.player.mainJetId!;
+    const jetB = world.getPlayerJets(p1.player.id).find(j => j.id !== jetAId)!;
+
+    // Grounded jetB takes off and cruises to a coordinate on SET_WAYPOINT with loiterWhenReached=true
+    const wpTarget = moveLatLngKm(getSquareCenter(sqB), 8, 8);
+    world.handleClientEvent(
+      p1.player.id,
+      { type: 'SET_WAYPOINT', jetId: jetB.id, target: wpTarget },
+      1_040_000
+    );
+    expect(world.getJet(jetB.id)!.flying).toBe(true);
+    expect(world.getJet(jetB.id)!.segment.loiterWhenReached).toBe(true);
+
+    // SWITCH_MAIN_JET makes jetB the main jet and puts jetA on autopilot
+    world.handleClientEvent(p1.player.id, { type: 'SWITCH_MAIN_JET', jetId: jetB.id }, 1_041_000);
+    expect(world.getPlayer(p1.player.id)!.mainJetId).toBe(jetB.id);
+    expect(world.getJet(jetAId)!.autopilotMode).toBe('GO_TO_COORD');
+
+    // Fly jetB next to sqA so explicit LAND parks jetB on sqA (occupying jetA's parent square)
+    world.handleClientEvent(
+      p1.player.id,
+      { type: 'SET_WAYPOINT', jetId: jetB.id, target: moveLatLngKm(getSquareCenter(sqA), 0, -1) },
+      1_042_000
+    );
+    for (let t = 1_043_000; t <= 1_110_000; t += 1_000) world.stepWorld(t);
+
+    // Land jetB explicitly on sqA (now closest free square) so jetA's parent square sqA becomes occupied
+    world.handleClientEvent(p1.player.id, { type: 'LAND', jetId: jetB.id }, 1_111_000);
+    for (let t = 1_112_000; t <= 1_160_000; t += 1_000) world.stepWorld(t);
+    expect(world.getJet(jetB.id)!.flying).toBe(false);
+    expect(world.getJet(jetB.id)!.landedSquareId).toBe(sqA);
+
+    // Order jetA RETURN_HOME while sqA is occupied and sqB is FREE -> jetA must NOT land on sqB!
+    world.handleClientEvent(
+      p1.player.id,
+      { type: 'FLEET_ORDER', jetId: jetAId, order: 'RETURN_HOME' },
+      1_161_000
+    );
+    for (let t = 1_162_000; t <= 1_260_000; t += 1_000) world.stepWorld(t);
+    expect(world.getJet(jetAId)!.flying).toBe(true);
+    expect(world.getJet(jetAId)!.landedSquareId).toBeNull();
+  });
 });
