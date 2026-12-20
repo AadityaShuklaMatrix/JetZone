@@ -8,8 +8,10 @@ export interface JetState {
   lng: number;
   /** Clockwise degrees from North: 0 = N, 90 = E, 180 = S, 270 = W */
   headingDeg: number;
-  /** Ground speed in km/h */
+  /** Ground speed in km/h (0 while parked) */
   speedKmh: number;
+  /** Whether the jet is airborne or parked safely on its home square */
+  flying: boolean;
   /** Visual roll/bank angle in degrees (-25..+25) */
   bankDeg: number;
   /** Recent world positions for subtle wingtip/engine contrail */
@@ -31,22 +33,33 @@ export function shortestAngleDeltaDeg(fromDeg: number, toDeg: number): number {
   return ((((toDeg - fromDeg) % 360) + 540) % 360) - 180;
 }
 
-export function createInitialJet(lat = 37.7749, lng = -122.4194, headingDeg = 0): JetState {
+export function createParkedJet(lat = 37.7749, lng = -122.4194, headingDeg = 0): JetState {
   return {
     lat,
     lng,
     headingDeg: wrapHeadingDeg(headingDeg),
-    speedKmh: CRUISE_SPEED_KMH,
+    speedKmh: 0,
+    flying: false,
     bankDeg: 0,
-    trail: [{ lat, lng }],
+    trail: [],
   };
 }
 
+export function takeOffJet(jet: JetState): void {
+  if (jet.flying) return;
+  jet.flying = true;
+  jet.speedKmh = CRUISE_SPEED_KMH;
+  jet.bankDeg = 0;
+  jet.trail = [{ lat: jet.lat, lng: jet.lng }];
+}
+
 /**
- * Advances the jet smoothly forward at its current speed and turn input.
+ * Advances the jet smoothly forward when airborne.
  * turnAxis: -1 (bank left / counter-clockwise), 0 (straight), +1 (bank right / clockwise)
  */
 export function stepJet(jet: JetState, turnAxis: -1 | 0 | 1, dtSec: number): void {
+  if (!jet.flying) return;
+
   const dt = Math.min(0.05, Math.max(0, dtSec));
   if (dt === 0) return;
 

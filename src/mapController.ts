@@ -1,5 +1,6 @@
-import maplibregl, { Map as MapLibreMap } from 'maplibre-gl';
+import maplibregl, { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import type { TerritoryRegion } from './territoryRegion';
 
 export type CameraOrientationMode = 'nose-up' | 'north-up';
 
@@ -44,12 +45,13 @@ export class TerrainMapController {
   private wheelPauseUntilMs = 0;
   private loaded = false;
   private targetZoom: number;
+  private pendingTerritory: TerritoryRegion | null = null;
   private onFollowChange?: (following: boolean) => void;
 
   constructor(
     container: string | HTMLElement,
     initialCenter: [number, number] = [-122.4194, 37.7749],
-    initialZoom = 13.2,
+    initialZoom = 11.8,
     onFollowChange?: (following: boolean) => void
   ) {
     this.targetZoom = initialZoom;
@@ -68,7 +70,6 @@ export class TerrainMapController {
       attributionControl: false,
       fadeDuration: 0,
       maxTileCacheSize: 120,
-      // Keep full map navigation enabled; dragging unlocks follow mode automatically.
       dragPan: true,
       dragRotate: true,
       keyboard: false,
@@ -79,15 +80,17 @@ export class TerrainMapController {
 
     this.map.on('style.load', () => {
       this.stripHeavyLayers();
+      this.ensureTerritoryLayers();
       this.loaded = true;
+      if (this.pendingTerritory) {
+        this.renderTerritory(this.pendingTerritory);
+      }
     });
 
     this.map.on('zoom', () => {
       this.targetZoom = this.map.getZoom();
     });
 
-    // Pause flight camera updates as soon as the user presses down on the map canvas,
-    // so MapLibre's drag/rotate gesture is never interrupted by per-frame jumpTo() calls.
     const canvas = this.map.getCanvas();
     canvas.addEventListener('pointerdown', this.onCanvasPointerDown);
     canvas.addEventListener('wheel', this.onCanvasWheel, { passive: true });
@@ -95,7 +98,6 @@ export class TerrainMapController {
     window.addEventListener('pointerup', this.onWindowPointerUp);
     window.addEventListener('pointercancel', this.onWindowPointerUp);
 
-    // Also unlock if MapLibre reports a drag or rotate directly
     this.map.on('dragstart', () => {
       this.setFollowing(false);
     });
@@ -103,6 +105,135 @@ export class TerrainMapController {
       if (e.originalEvent) {
         this.setFollowing(false);
       }
+    });
+  }
+
+  public getMapInstance(): MapLibreMap {
+    return this.map;
+  }
+
+  public waitUntilIdle(timeoutMs = 1800): Promise<void> {
+    return new Promise((resolve) => {
+      if (this.loaded && this.map.loaded() && !this.map.isMoving()) {
+        resolve();
+        return;
+      }
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        this.map.off('idle', done);
+        clearTimeout(timer);
+        resolve();
+      };
+      this.map.once('idle', done);
+      const timer = window.setTimeout(done, timeoutMs);
+    });
+  }
+
+  public jumpToLocation(lng: number, lat: number, zoom = 11.8, bearing = 0): void {
+    this.targetZoom = zoom;
+    this.map.jumpTo({ center: [lng, lat], zoom, bearing });
+  }
+
+  private ensureTerritoryLayers(): void {
+    if (this.map.getSource('home-territory')) return;
+
+    this.map.addSource('home-territory', {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] },
+    });
+
+    this.map.addLayer({
+      id: 'home-territory-fill',
+      type: 'fill',
+      source: 'home-territory',
+      filter: ['==', ['geometry-type'], 'Polygon'],
+      paint: {
+        'fill-color': '#0ea5e9',
+        'fill-opacity': 0.16,
+      },
+    });
+
+    this.map.addLayer({
+      id: 'home-territory-glow',
+      type: 'line',
+      source: 'home-territory',
+      filter: ['==', ['geometry-type'], 'Polygon'],
+      paint: {
+        'line-color': '#38bdf8',
+        'line-width': 7,
+        'line-opacity': 0.28,
+        'line-blur': 3,
+      },
+    });
+
+    this.map.addLayer({
+      id: 'home-territory-border',
+      type: 'line',
+      source: 'home-territory',
+      filter: ['==', ['geometry-type'], 'Polygon'],
+      paint: {
+        'line-color': '#0284c7',
+        'line-width': 2.6,
+        'line-opacity': 0.95,
+      },
+    });
+
+    this.map.addLayer({
+      id: 'home-marker-ring',
+      type: 'circle',
+      source: 'home-territory',
+      filter: ['==', ['geometry-type'], 'Point'],
+      paint: {
+        'circle-radius': 9,
+        'circle-color': 'rgba(14, 165, 233, 0.25)',
+        'circle-stroke-width': 2,
+        'circle-stroke-color': '#0284c7',
+      },
+    });
+
+    this.map.addLayer({
+      id: 'home-marker-dot',
+      type: 'circle',
+      source: 'home-territory',
+      filter: ['==', ['geometry-type'], 'Point'],
+      paint: {
+        'circle-radius': 4,
+        'circle-color': '#0284c7',
+        'circle-stroke-width': 1.5,
+        'circle-stroke-color': '#ffffff',
+      },
+    });
+  }
+
+  public renderTerritory(territory: TerritoryRegion): void {
+    this.pendingTerritory = territory;
+    if (!this.loaded) return;
+    this.ensureTerritoryLayers();
+    const src = this.map.getSource('home-territory') as GeoJSONSource | undefined;
+    if (!src) return;
+
+    src.setData({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: { name: territory.name, areaKm2: territory.areaKm2 },
+          geometry: {
+            type: 'Polygon',
+            coordinates: [territory.ring],
+          },
+        },
+        {
+          type: 'Feature',
+          properties: { name: territory.name },
+          geometry: {
+            type: 'Point',
+            coordinates: [territory.centerLng, territory.centerLat],
+          },
+        },
+      ],
     });
   }
 
@@ -190,7 +321,6 @@ export class TerrainMapController {
   }
 
   public setFlightCamera(lng: number, lat: number, bearingDeg: number, zoom?: number): void {
-    // Never interrupt an active pointer press/drag or wheel zoom on the map canvas
     if (this.pointerDownOnMap || performance.now() < this.wheelPauseUntilMs) return;
     if (zoom !== undefined) {
       this.targetZoom = zoom;

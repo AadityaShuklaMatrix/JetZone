@@ -3,20 +3,36 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>GlobeJet — Milestone 2: Flight Over Map</title>
+    <title>GlobeJet — Milestone 3: Home Territory</title>
   </head>
   <body>
     <div id="map"></div>
     <canvas id="flight-canvas"></canvas>
 
+    <!-- Base Selection Overlay (shown until home territory is established) -->
+    <div id="spawn-modal" class="spawn-modal">
+      <div class="spawn-card">
+        <div class="spawn-title">ESTABLISH HOME TERRITORY</div>
+        <p class="spawn-desc">
+          Drop your geo-marker to carve a natural ~25 km² home territory along real roads, rivers, and coastlines.
+        </p>
+
+        <button id="btn-use-gps" class="gps-btn">📍 Use My Location (GPS)</button>
+        <div id="gps-status" class="gps-status"></div>
+
+        <div class="divider"><span>or choose a starting region</span></div>
+        <div id="region-grid" class="region-grid"></div>
+      </div>
+    </div>
+
     <div class="hud-top-left">
-      <div class="brand">GLOBEJET <span class="badge">M2 • FLIGHT</span></div>
+      <div class="brand">GLOBEJET <span class="badge">M3 • HOME BASE</span></div>
       <div class="telemetry" id="telemetry">
-        <span>SPD <strong id="hud-speed">1000 km/h</strong></span>
+        <span>STATE <strong id="hud-state">SETUP</strong></span>
+        <span>BASE <strong id="hud-base">—</strong></span>
+        <span>AREA <strong id="hud-area">—</strong></span>
+        <span>SPD <strong id="hud-speed">0 km/h</strong></span>
         <span>HDG <strong id="hud-heading">0° N</strong></span>
-        <span>LAT <strong id="hud-lat">37.7749</strong></span>
-        <span>LNG <strong id="hud-lng">-122.4194</strong></span>
-        <span>ZOOM <strong id="hud-zoom">13.2</strong></span>
       </div>
     </div>
 
@@ -36,11 +52,16 @@
     </div>
 
     <div class="hud-bottom-center">
-      <div class="steer-row">
+      <button id="btn-takeoff" class="takeoff-btn hidden" title="Launch jet from home territory (Space)">
+        🛫 TAKE OFF
+      </button>
+      <div id="steer-row" class="steer-row hidden">
         <button id="btn-bank-left" class="steer-btn" title="Bank Left (A / ←)">◀ BANK LEFT</button>
         <button id="btn-bank-right" class="steer-btn" title="Bank Right (D / →)">BANK RIGHT ▶</button>
       </div>
-      <div class="hint-bar">Drag: Explore Map • C: Center on Jet • A / D or ← / →: Steer • V: Nose-Up / North-Up • Scroll: Zoom</div>
+      <div class="hint-bar" id="hint-bar">
+        Drag: Explore Map • C: Center on Jet • Space: Take Off • A / D or ← / →: Steer • V: Nose-Up / North-Up
+      </div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

@@ -65,10 +65,10 @@ To keep bandwidth minimal and gameplay responsive at 60 FPS, the client and serv
 
 ## 5. Detailed System & Gameplay Design
 
-### 5.1 Earth Grid (`5 km × 5 km` Squares)
-- *(Builder call)* Earth is partitioned into equal-height `5.0 km` latitude bands (`Δlat = 5 / 111.32° ≈ 0.0449155°`, `bandIndex = floor((lat + 90) / Δlat)`).
-- Within each latitude band (clamped up to `±85°` Web Mercator bounds), the circumference `40075.017 * cos(bandCenterLat)` km is divided into `cols = max(1, round(circumferenceKm / 5.0))` equal longitude cells (`Δlng = 360 / cols`).
-- Every square on Earth has a compact string ID `"{bandIndex}:{colIndex}"`, measures `~5 km × 5 km` in true ground distance, and converts to/from `(lat, lng)` bounding boxes in `O(1)` math with zero external geo libraries.
+### 5.1 Earth Territories (Map-Snapped Regions, ~24–26 km², Max 30–32 km²)
+- Instead of rigid synthetic squares, each player's territory boundary is **derived directly from real map elements** (major roads, highways, rivers, shorelines, and administrative borders) around their chosen geo-marker so the border sits naturally embedded in the geography of the area.
+- **Target & Cap:** Target area is **24–26 km²** (equivalent to ~5 km × 5 km), with a strict upper cap of **30–32 km²** so no player starts with an unfairly large region.
+- **Fast Radial-Snap Generation:** Cast radial rays around the player's geo-marker, snap each boundary point onto the nearest map road/waterway/border feature within the target band (falling back smoothly to the target radius over open water/unmapped terrain), compute exact geodesic polygon area, and normalize gently if the area exceeds `30–32 km²`.
 
 ### 5.2 Accounts, Persistence & Spawn
 - **Login:** Players enter a unique **Callsign** (`3–16` chars) and an optional **PIN/Password** (stored hashed in SQLite; session token persisted in `localStorage`). Returning with the same token or Callsign + PIN restores all owned squares and current jet states.

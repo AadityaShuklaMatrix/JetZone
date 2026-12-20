@@ -1,16 +1,32 @@
 import './style.css';
 import { TerrainMapController } from './mapController';
-import { createInitialJet, shortestAngleDeltaDeg, stepJet, wrapHeadingDeg } from './flightModel';
+import {
+  createParkedJet,
+  JetState,
+  shortestAngleDeltaDeg,
+  stepJet,
+  takeOffJet,
+  wrapHeadingDeg,
+} from './flightModel';
 import { FlightInput } from './flightInput';
 import { FlightCanvasOverlay } from './flightCanvas';
+import {
+  buildMapSnappedTerritory,
+  FALLBACK_REGIONS,
+  TerritoryRegion,
+} from './territoryRegion';
 
-const jet = createInitialJet(37.7749, -122.4194, 0);
+const spawnModal = document.getElementById('spawn-modal')!;
+const btnUseGps = document.getElementById('btn-use-gps') as HTMLButtonElement;
+const gpsStatus = document.getElementById('gps-status')!;
+const regionGrid = document.getElementById('region-grid')!;
 
+const hudState = document.getElementById('hud-state')!;
+const hudBase = document.getElementById('hud-base')!;
+const hudArea = document.getElementById('hud-area')!;
 const hudSpeed = document.getElementById('hud-speed')!;
 const hudHeading = document.getElementById('hud-heading')!;
-const hudLat = document.getElementById('hud-lat')!;
-const hudLng = document.getElementById('hud-lng')!;
-const hudZoom = document.getElementById('hud-zoom')!;
+
 const btnCenterJet = document.getElementById('btn-center-jet')!;
 const centerLabel = document.getElementById('center-label')!;
 const btnOrientation = document.getElementById('btn-orientation')!;
@@ -18,8 +34,14 @@ const orientationLabel = document.getElementById('orientation-label')!;
 const compassArrow = document.getElementById('compass-arrow')!;
 const btnZoomIn = document.getElementById('btn-zoom-in')!;
 const btnZoomOut = document.getElementById('btn-zoom-out')!;
+
+const btnTakeoff = document.getElementById('btn-takeoff') as HTMLButtonElement;
+const steerRow = document.getElementById('steer-row')!;
 const btnBankLeft = document.getElementById('btn-bank-left')!;
 const btnBankRight = document.getElementById('btn-bank-right')!;
+
+let jet: JetState | null = null;
+let homeTerritory: TerritoryRegion | null = null;
 
 function updateCenterButton(following: boolean): void {
   if (following) {
@@ -35,8 +57,8 @@ function updateCenterButton(following: boolean): void {
 
 const mapController = new TerrainMapController(
   'map',
-  [jet.lng, jet.lat],
-  13.2,
+  [-122.4194, 37.7749],
+  11.8,
   (following) => updateCenterButton(following)
 );
 const flightInput = new FlightInput();
@@ -56,7 +78,7 @@ interface RecenterAnimation {
   durationSec: number;
 }
 
-let cameraBearingDeg = jet.headingDeg;
+let cameraBearingDeg = 0;
 let recenterAnim: RecenterAnimation | null = null;
 
 function shortestLngDelta(fromLng: number, toLng: number): number {
@@ -90,25 +112,39 @@ function updateOrientationButton(): void {
   }
 }
 
-function recenterOnJet(): void {
+function updateFlightControlsUI(): void {
+  if (!jet) {
+    btnTakeoff.classList.add('hidden');
+    steerRow.classList.add('hidden');
+    return;
+  }
+  if (jet.flying) {
+    btnTakeoff.classList.add('hidden');
+    steerRow.classList.remove('hidden');
+  } else {
+    btnTakeoff.classList.remove('hidden');
+    steerRow.classList.add('hidden');
+  }
+}
+
+function recenterOnJet(preferredZoom?: number): void {
+  if (!jet) return;
   const center = mapController.getCenter();
   const startZoom = mapController.getZoom();
   const startBearing = mapController.getBearing();
   const distKm = approxDistanceKm(center.lat, center.lng, jet.lat, jet.lng);
 
-  // If already right on the jet at flight zoom, just lock immediately
-  if (mapController.isFollowing() && distKm < 0.05) {
+  if (mapController.isFollowing() && distKm < 0.05 && preferredZoom === undefined) {
     recenterAnim = null;
     return;
   }
 
-  const endZoom = startZoom < 11.5 ? 13.2 : startZoom;
-  // Keep zoom-out dip smooth and crisp (1.2–2.8 levels) to avoid multi-zoom tile storms
+  const endZoom = preferredZoom ?? (startZoom < 11.5 ? 13.0 : startZoom);
   const rawDip = Math.min(2.8, Math.max(1.2, Math.log2(distKm + 2) * 0.45));
   const minPeakZoom = 4.0;
   const midZoom = (startZoom + endZoom) * 0.5;
-  const zoomDip = Math.max(0.8, Math.min(rawDip, midZoom - minPeakZoom));
-  const durationSec = Math.min(1.1, Math.max(0.65, 0.6 + Math.log10(distKm + 1) * 0.18));
+  const zoomDip = distKm < 0.2 ? 0 : Math.max(0.8, Math.min(rawDip, midZoom - minPeakZoom));
+  const durationSec = Math.min(1.1, Math.max(0.55, 0.55 + Math.log10(distKm + 1) * 0.18));
 
   recenterAnim = {
     startLat: center.lat,
@@ -125,8 +161,76 @@ function recenterOnJet(): void {
   mapController.setFollowing(true);
 }
 
+async function establishHomeBase(lat: number, lng: number, label: string): Promise<void> {
+  gpsStatus.textContent = 'Mapping natural borders from roads & rivers…';
+  btnUseGps.disabled = true;
+
+  // Move map to the chosen geo-marker at zoom 11.8 so surrounding roads/rivers/coastlines load
+  mapController.setFollowing(false);
+  mapController.jumpToLocation(lng, lat, 11.8, 0);
+  await mapController.waitUntilIdle(1800);
+
+  // Carve map-snapped territory (~24–26 km², hard cap <= 30.5 km²)
+  homeTerritory = buildMapSnappedTerritory(mapController.getMapInstance(), lat, lng, label);
+  mapController.renderTerritory(homeTerritory);
+
+  // Park jet inside the home territory
+  jet = createParkedJet(homeTerritory.centerLat, homeTerritory.centerLng, 0);
+  cameraBearingDeg = 0;
+  mapController.setFollowing(true);
+
+  spawnModal.classList.add('hidden');
+  hudBase.textContent = homeTerritory.name;
+  hudArea.textContent = `${homeTerritory.areaKm2.toFixed(1)} km²`;
+  updateFlightControlsUI();
+}
+
+function handleTakeOff(): void {
+  if (!jet || jet.flying) return;
+  takeOffJet(jet);
+  updateFlightControlsUI();
+  recenterOnJet(13.2);
+}
+
+// Populate fallback region buttons
+for (const region of FALLBACK_REGIONS) {
+  const btn = document.createElement('button');
+  btn.className = 'region-btn';
+  btn.textContent = region.name;
+  btn.dataset.regionId = region.id;
+  btn.addEventListener('click', () => {
+    void establishHomeBase(region.lat, region.lng, region.name);
+  });
+  regionGrid.appendChild(btn);
+}
+
+btnUseGps.addEventListener('click', () => {
+  if (!navigator.geolocation) {
+    gpsStatus.textContent = 'Geolocation is not supported — pick a region below.';
+    return;
+  }
+  btnUseGps.disabled = true;
+  gpsStatus.textContent = 'Requesting your location…';
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      void establishHomeBase(pos.coords.latitude, pos.coords.longitude, 'My Location');
+    },
+    () => {
+      btnUseGps.disabled = false;
+      gpsStatus.textContent = 'Location access blocked — pick a region below.';
+    },
+    { enableHighAccuracy: false, timeout: 6000 }
+  );
+});
+
 updateCenterButton(true);
 updateOrientationButton();
+updateFlightControlsUI();
+
+btnTakeoff.addEventListener('click', () => {
+  handleTakeOff();
+  btnTakeoff.blur();
+});
 
 btnCenterJet.addEventListener('click', () => {
   recenterOnJet();
@@ -154,7 +258,10 @@ window.addEventListener('keydown', (e) => {
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
   const key = e.key.toLowerCase();
-  if (key === 'c' && !e.repeat) {
+  if (key === ' ' && !e.repeat && jet && !jet.flying) {
+    e.preventDefault();
+    handleTakeOff();
+  } else if (key === 'c' && !e.repeat) {
     recenterOnJet();
   } else if (key === 'v' && !e.repeat) {
     mapController.toggleMode();
@@ -172,59 +279,60 @@ function frame(nowMs: number): void {
   const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
   lastFrameMs = nowMs;
 
-  // 1. Step jet physics
-  const turnAxis = flightInput.getTurnAxis();
-  stepJet(jet, turnAxis, dt);
+  if (jet) {
+    // 1. Step jet physics (no-op while parked)
+    const turnAxis = flightInput.getTurnAxis();
+    stepJet(jet, turnAxis, dt);
 
-  // 2. Camera follows jet when locked (with smooth zoom-out → zoom-in recenter arc); stays free when exploring
-  if (mapController.isFollowing()) {
-    const targetBearing = mapController.getMode() === 'nose-up' ? jet.headingDeg : 0;
+    // 2. Camera follows jet when locked; stays free when exploring map
+    if (mapController.isFollowing()) {
+      const targetBearing = mapController.getMode() === 'nose-up' ? jet.headingDeg : 0;
 
-    if (recenterAnim) {
-      recenterAnim.elapsedSec += dt;
-      const u = Math.min(1, recenterAnim.elapsedSec / recenterAnim.durationSec);
-      const e = easeInOutCubic(u);
+      if (recenterAnim) {
+        recenterAnim.elapsedSec += dt;
+        const u = Math.min(1, recenterAnim.elapsedSec / recenterAnim.durationSec);
+        const e = easeInOutCubic(u);
 
-      const camLat = recenterAnim.startLat + (jet.lat - recenterAnim.startLat) * e;
-      let camLng = recenterAnim.startLng + shortestLngDelta(recenterAnim.startLng, jet.lng) * e;
-      if (camLng > 180) camLng -= 360;
-      if (camLng < -180) camLng += 360;
+        const camLat = recenterAnim.startLat + (jet.lat - recenterAnim.startLat) * e;
+        let camLng = recenterAnim.startLng + shortestLngDelta(recenterAnim.startLng, jet.lng) * e;
+        if (camLng > 180) camLng -= 360;
+        if (camLng < -180) camLng += 360;
 
-      const baseZoom = recenterAnim.startZoom + (recenterAnim.endZoom - recenterAnim.startZoom) * e;
-      const camZoom = Math.max(3, baseZoom - recenterAnim.zoomDip * Math.sin(Math.PI * u));
+        const baseZoom = recenterAnim.startZoom + (recenterAnim.endZoom - recenterAnim.startZoom) * e;
+        const camZoom = Math.max(3, baseZoom - recenterAnim.zoomDip * Math.sin(Math.PI * u));
 
-      cameraBearingDeg = wrapHeadingDeg(
-        recenterAnim.startBearing + shortestAngleDeltaDeg(recenterAnim.startBearing, targetBearing) * e
-      );
+        cameraBearingDeg = wrapHeadingDeg(
+          recenterAnim.startBearing + shortestAngleDeltaDeg(recenterAnim.startBearing, targetBearing) * e
+        );
 
-      mapController.setFlightCamera(camLng, camLat, cameraBearingDeg, camZoom);
+        mapController.setFlightCamera(camLng, camLat, cameraBearingDeg, camZoom);
 
-      if (u >= 1) {
-        recenterAnim = null;
+        if (u >= 1) {
+          recenterAnim = null;
+        }
+      } else if (jet.flying) {
+        const bearingDelta = shortestAngleDeltaDeg(cameraBearingDeg, targetBearing);
+        const bearingBlend = 1 - Math.exp(-12 * dt);
+        cameraBearingDeg = wrapHeadingDeg(cameraBearingDeg + bearingDelta * bearingBlend);
+        mapController.setFlightCamera(jet.lng, jet.lat, cameraBearingDeg);
+      } else {
+        cameraBearingDeg = mapController.getBearing();
       }
     } else {
-      const bearingDelta = shortestAngleDeltaDeg(cameraBearingDeg, targetBearing);
-      const bearingBlend = 1 - Math.exp(-12 * dt);
-      cameraBearingDeg = wrapHeadingDeg(cameraBearingDeg + bearingDelta * bearingBlend);
-      mapController.setFlightCamera(jet.lng, jet.lat, cameraBearingDeg);
+      recenterAnim = null;
+      cameraBearingDeg = mapController.getBearing();
     }
-  } else {
-    recenterAnim = null;
-    cameraBearingDeg = mapController.getBearing();
+
+    // 3. Render jet on canvas
+    overlay.render(jet, cameraBearingDeg, (lng, lat) => mapController.project(lng, lat));
+
+    // 4. Update telemetry HUD
+    const hdgRounded = Math.round(jet.headingDeg) % 360;
+    hudState.textContent = jet.flying ? 'AIRBORNE' : 'PARKED';
+    hudSpeed.textContent = `${Math.round(jet.speedKmh)} km/h`;
+    hudHeading.textContent = `${hdgRounded}° ${cardinalLabel(hdgRounded)}`;
+    compassArrow.style.transform = `rotate(${-cameraBearingDeg}deg)`;
   }
-
-  // 3. Render jet, shadow, and contrail on top of map
-  overlay.render(jet, cameraBearingDeg, (lng, lat) => mapController.project(lng, lat));
-
-  // 4. Update telemetry HUD
-  const snap = mapController.getSnapshot();
-  const hdgRounded = Math.round(jet.headingDeg) % 360;
-  hudSpeed.textContent = `${Math.round(jet.speedKmh)} km/h`;
-  hudHeading.textContent = `${hdgRounded}° ${cardinalLabel(hdgRounded)}`;
-  hudLat.textContent = jet.lat.toFixed(4);
-  hudLng.textContent = jet.lng.toFixed(4);
-  hudZoom.textContent = snap.zoom.toFixed(1);
-  compassArrow.style.transform = `rotate(${-cameraBearingDeg}deg)`;
 
   requestAnimationFrame(frame);
 }
@@ -232,14 +340,18 @@ function frame(nowMs: number): void {
 requestAnimationFrame(frame);
 
 // Read-only debug hook for automated checks
-(window as unknown as Record<string, unknown>).__globejetFlight = {
+(window as unknown as Record<string, unknown>).__globejetState = {
   getState: () => ({
-    lat: jet.lat,
-    lng: jet.lng,
-    headingDeg: jet.headingDeg,
-    speedKmh: jet.speedKmh,
+    jet,
+    homeTerritory: homeTerritory
+      ? {
+          name: homeTerritory.name,
+          areaKm2: homeTerritory.areaKm2,
+          snappedPoints: homeTerritory.snappedPoints,
+          totalPoints: homeTerritory.totalPoints,
+        }
+      : null,
     mode: mapController.getMode(),
     following: mapController.isFollowing(),
-    cameraBearingDeg,
   }),
 };

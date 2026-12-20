@@ -33,7 +33,7 @@ export class FlightCanvasOverlay {
   };
 
   public render(
-    jet: JetState,
+    jet: JetState | null,
     cameraBearingDeg: number,
     project: (lng: number, lat: number) => ScreenPoint
   ): void {
@@ -41,8 +41,10 @@ export class FlightCanvasOverlay {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.width, this.height);
 
-    // 1. Subtle contrail behind the jet
-    if (jet.trail.length > 2) {
+    if (!jet) return;
+
+    // 1. Subtle contrail behind the jet (airborne only)
+    if (jet.flying && jet.trail.length > 2) {
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
@@ -61,18 +63,20 @@ export class FlightCanvasOverlay {
     }
 
     const pos = project(jet.lng, jet.lat);
-    // Screen rotation: 0 rad points straight UP (North when cameraBearing=0)
     const screenAngleRad = ((jet.headingDeg - cameraBearingDeg) * Math.PI) / 180;
-    // Slight wing foreshortening when banking
     const bankScaleX = 1 - Math.abs(jet.bankDeg) / 110;
 
-    // 2. Ground altitude shadow (offset SE to match NW hillshade light)
+    // 2. Ground shadow (tight underneath when parked, offset SE when flying)
+    const shadowDx = jet.flying ? 18 : 3;
+    const shadowDy = jet.flying ? 22 : 4;
+    const shadowScale = jet.flying ? 0.88 : 1.0;
+
     ctx.save();
-    ctx.translate(pos.x + 18, pos.y + 22);
+    ctx.translate(pos.x + shadowDx, pos.y + shadowDy);
     ctx.rotate(screenAngleRad);
-    ctx.scale(bankScaleX * 0.88, 0.88);
+    ctx.scale(bankScaleX * shadowScale, shadowScale);
     this.drawJetPath(ctx);
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+    ctx.fillStyle = jet.flying ? 'rgba(15, 23, 42, 0.34)' : 'rgba(15, 23, 42, 0.45)';
     ctx.fill();
     ctx.restore();
 
@@ -82,17 +86,18 @@ export class FlightCanvasOverlay {
     ctx.rotate(screenAngleRad);
     ctx.scale(bankScaleX, 1);
 
-    // Subtle afterburner exhaust glow
-    const glow = ctx.createRadialGradient(0, 20, 1, 0, 22, 11);
-    glow.addColorStop(0, 'rgba(56, 189, 248, 0.95)');
-    glow.addColorStop(0.5, 'rgba(251, 146, 60, 0.55)');
-    glow.addColorStop(1, 'rgba(251, 146, 60, 0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(0, 21, 11, 0, Math.PI * 2);
-    ctx.fill();
+    // Exhaust glow only when flying
+    if (jet.flying) {
+      const glow = ctx.createRadialGradient(0, 20, 1, 0, 22, 11);
+      glow.addColorStop(0, 'rgba(56, 189, 248, 0.95)');
+      glow.addColorStop(0.5, 'rgba(251, 146, 60, 0.55)');
+      glow.addColorStop(1, 'rgba(251, 146, 60, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 21, 11, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
-    // Fuselage & swept wings
     this.drawJetPath(ctx);
     ctx.fillStyle = '#e2e8f0';
     ctx.fill();
@@ -120,31 +125,51 @@ export class FlightCanvasOverlay {
     ctx.stroke();
 
     ctx.restore();
+
+    // Small "PARKED" pill below the jet while on the ground
+    if (!jet.flying) {
+      ctx.save();
+      ctx.font = '600 10px system-ui, -apple-system, sans-serif';
+      const label = 'PARKED AT BASE';
+      const metrics = ctx.measureText(label);
+      const padX = 7;
+      const boxW = metrics.width + padX * 2;
+      const boxH = 18;
+      const bx = pos.x - boxW / 2;
+      const by = pos.y + 26;
+
+      ctx.fillStyle = 'rgba(15, 23, 34, 0.85)';
+      ctx.beginPath();
+      ctx.roundRect(bx, by, boxW, boxH, 9);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.fillStyle = '#bae6fd';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, pos.x, by + boxH / 2 + 0.5);
+      ctx.restore();
+    }
   }
 
   private drawJetPath(ctx: CanvasRenderingContext2D): void {
     ctx.beginPath();
-    // Nose tip
     ctx.moveTo(0, -21);
-    // Forward fuselage right
     ctx.lineTo(3.5, -8);
-    // Swept right main wing
     ctx.lineTo(19, 6);
     ctx.lineTo(19, 10);
     ctx.lineTo(4.5, 6);
-    // Right tailplane
     ctx.lineTo(9.5, 16);
     ctx.lineTo(9.5, 19);
     ctx.lineTo(3, 16.5);
-    // Exhaust nozzle
     ctx.lineTo(2, 19);
     ctx.lineTo(-2, 19);
     ctx.lineTo(-3, 16.5);
-    // Left tailplane
     ctx.lineTo(-9.5, 19);
     ctx.lineTo(-9.5, 16);
     ctx.lineTo(-4.5, 6);
-    // Swept left main wing
     ctx.lineTo(-19, 10);
     ctx.lineTo(-19, 6);
     ctx.lineTo(-3.5, -8);
