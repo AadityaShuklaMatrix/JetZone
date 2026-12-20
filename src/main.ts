@@ -103,12 +103,12 @@ function recenterOnJet(): void {
   }
 
   const endZoom = startZoom < 11.5 ? 13.2 : startZoom;
-  // Scale the zoom-out dip & duration with distance so local pans feel snappy and global pans feel epic
-  const rawDip = Math.min(6.0, Math.max(1.5, Math.log2(distKm + 2) * 0.85));
-  const minPeakZoom = 3.2;
+  // Keep zoom-out dip smooth and crisp (1.2–2.8 levels) to avoid multi-zoom tile storms
+  const rawDip = Math.min(2.8, Math.max(1.2, Math.log2(distKm + 2) * 0.45));
+  const minPeakZoom = 4.0;
   const midZoom = (startZoom + endZoom) * 0.5;
   const zoomDip = Math.max(0.8, Math.min(rawDip, midZoom - minPeakZoom));
-  const durationSec = Math.min(1.3, Math.max(0.7, 0.65 + Math.log10(distKm + 1) * 0.22));
+  const durationSec = Math.min(1.1, Math.max(0.65, 0.6 + Math.log10(distKm + 1) * 0.18));
 
   recenterAnim = {
     startLat: center.lat,

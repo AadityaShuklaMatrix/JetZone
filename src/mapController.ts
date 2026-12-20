@@ -14,7 +14,20 @@ export interface CameraSnapshot {
 }
 
 const OPENFREEMAP_LIBERTY_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
-const AWS_TERRARIUM_DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+
+// Heavy street-level layers not needed from fighter-jet altitude
+const CLUTTER_LAYER_PATTERNS = [
+  'building',
+  'poi',
+  'housenumber',
+  'footway',
+  'path',
+  'steps',
+  'pedestrian',
+  'service',
+  'track',
+  'rail_hatching',
+];
 
 export function normalizeBearing(deg: number): number {
   const wrapped = ((deg % 360) + 360) % 360;
@@ -53,6 +66,8 @@ export class TerrainMapController {
       maxPitch: 0,
       bearing: 0,
       attributionControl: false,
+      fadeDuration: 0,
+      maxTileCacheSize: 120,
       // Keep full map navigation enabled; dragging unlocks follow mode automatically.
       dragPan: true,
       dragRotate: true,
@@ -63,7 +78,7 @@ export class TerrainMapController {
     this.map.addControl(new maplibregl.ScaleControl({ maxWidth: 120, unit: 'metric' }), 'bottom-right');
 
     this.map.on('style.load', () => {
-      this.addTerrainHillshade();
+      this.stripHeavyLayers();
       this.loaded = true;
     });
 
@@ -114,41 +129,19 @@ export class TerrainMapController {
     this.pointerDownOnMap = false;
   };
 
-  private addTerrainHillshade(): void {
-    if (this.map.getSource('terrain-dem')) return;
-
-    this.map.addSource('terrain-dem', {
-      type: 'raster-dem',
-      tiles: [AWS_TERRARIUM_DEM],
-      tileSize: 256,
-      maxzoom: 15,
-      encoding: 'terrarium',
-    });
-
+  private stripHeavyLayers(): void {
     const layers = this.map.getStyle().layers ?? [];
-    const insertBefore = layers.find(
-      (l) =>
-        l.id.includes('water') ||
-        l.id.includes('road') ||
-        l.id.includes('highway') ||
-        l.id.includes('label')
-    )?.id;
-
-    this.map.addLayer(
-      {
-        id: 'terrain-hillshade',
-        type: 'hillshade',
-        source: 'terrain-dem',
-        paint: {
-          'hillshade-exaggeration': 0.45,
-          'hillshade-illumination-direction': 315,
-          'hillshade-shadow-color': '#3e5446',
-          'hillshade-highlight-color': '#fffef5',
-          'hillshade-accent-color': '#52685a',
-        },
-      },
-      insertBefore
-    );
+    for (const layer of layers) {
+      const id = layer.id.toLowerCase();
+      if (
+        layer.type === 'fill-extrusion' ||
+        CLUTTER_LAYER_PATTERNS.some((pattern) => id.includes(pattern))
+      ) {
+        if (this.map.getLayer(layer.id)) {
+          this.map.removeLayer(layer.id);
+        }
+      }
+    }
   }
 
   public isFollowing(): boolean {
