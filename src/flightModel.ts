@@ -29,7 +29,9 @@ export interface JetState {
   maxHp: number;
   /** Boost state machine */
   boostPhase: BoostPhase;
-  /** Remaining seconds in the current boost or cooldown phase */
+  /** Remaining boost fuel seconds (0..BOOST_DURATION_SEC) */
+  boostFuelSec: number;
+  /** Remaining seconds in cooldown (or remaining boost fuel while boosting) */
   boostTimerSec: number;
   /** Locked destination coordinate, if any */
   waypoint: WaypointOrder | null;
@@ -41,6 +43,7 @@ export const CRUISE_SPEED_KMH = 1000;
 export const BOOST_SPEED_KMH = CRUISE_SPEED_KMH * 3; // 3x speed (3,000 km/h)
 export const COOLDOWN_SPEED_KMH = 600;
 export const BOOST_DURATION_SEC = 15;
+export const BOOST_RECHARGE_RATE = 2.5; // Recharges 2.5s of fuel per second when released early
 export const BOOST_COOLDOWN_SEC = 5;
 export const DEFAULT_ORBIT_RADIUS_KM = 5;
 
@@ -87,7 +90,8 @@ export function createParkedJet(lat = 37.7749, lng = -122.4194, headingDeg = 0):
     hp: DEFAULT_MAX_HP,
     maxHp: DEFAULT_MAX_HP,
     boostPhase: 'ready',
-    boostTimerSec: 0,
+    boostFuelSec: BOOST_DURATION_SEC,
+    boostTimerSec: BOOST_DURATION_SEC,
     waypoint: null,
     trail: [],
   };
@@ -99,7 +103,8 @@ export function takeOffJet(jet: JetState): void {
   jet.speedKmh = CRUISE_SPEED_KMH;
   jet.bankDeg = 0;
   jet.boostPhase = 'ready';
-  jet.boostTimerSec = 0;
+  jet.boostFuelSec = BOOST_DURATION_SEC;
+  jet.boostTimerSec = BOOST_DURATION_SEC;
   jet.trail = [{ lat: jet.lat, lng: jet.lng }];
 }
 
@@ -134,26 +139,39 @@ export function clearJetWaypoint(jet: JetState): void {
 /**
  * Advances the jet smoothly forward when airborne.
  * turnAxis: -1 (bank left / counter-clockwise), 0 (straight), +1 (bank right / clockwise)
+ * boostHeld: true while Space / Boost button is actively held down
  */
-export function stepJet(jet: JetState, turnAxis: -1 | 0 | 1, dtSec: number): void {
+export function stepJet(
+  jet: JetState,
+  turnAxis: -1 | 0 | 1,
+  dtSec: number,
+  boostHeld = false
+): void {
   if (!jet.flying) return;
 
   const dt = Math.min(0.05, Math.max(0, dtSec));
   if (dt === 0) return;
 
-  // Update boost / cooldown timers
-  if (jet.boostPhase === 'boosting') {
-    jet.boostTimerSec -= dt;
-    if (jet.boostTimerSec <= 0) {
-      jet.boostPhase = 'cooldown';
-      jet.boostTimerSec = BOOST_COOLDOWN_SEC;
-    }
-  } else if (jet.boostPhase === 'cooldown') {
+  // Hold-to-boost fuel meter: cooldown triggers ONLY if drained all the way to 0s
+  if (jet.boostPhase === 'cooldown') {
     jet.boostTimerSec -= dt;
     if (jet.boostTimerSec <= 0) {
       jet.boostPhase = 'ready';
-      jet.boostTimerSec = 0;
+      jet.boostFuelSec = BOOST_DURATION_SEC;
+      jet.boostTimerSec = BOOST_DURATION_SEC;
     }
+  } else if (boostHeld && jet.boostFuelSec > 0) {
+    jet.boostPhase = 'boosting';
+    jet.boostFuelSec = Math.max(0, jet.boostFuelSec - dt);
+    jet.boostTimerSec = jet.boostFuelSec;
+    if (jet.boostFuelSec <= 0) {
+      jet.boostPhase = 'cooldown';
+      jet.boostTimerSec = BOOST_COOLDOWN_SEC;
+    }
+  } else {
+    jet.boostPhase = 'ready';
+    jet.boostFuelSec = Math.min(BOOST_DURATION_SEC, jet.boostFuelSec + BOOST_RECHARGE_RATE * dt);
+    jet.boostTimerSec = jet.boostFuelSec;
   }
 
   // Smoothly blend speed toward active phase target

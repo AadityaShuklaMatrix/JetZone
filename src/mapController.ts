@@ -1,6 +1,5 @@
 import maplibregl, { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import type { TerritoryRegion } from './territoryRegion';
 import type { NetTerritory } from './netProtocol';
 
 export type CameraOrientationMode = 'nose-up' | 'north-up';
@@ -46,7 +45,7 @@ export class TerrainMapController {
   private wheelPauseUntilMs = 0;
   private loaded = false;
   private targetZoom: number;
-  private pendingTerritory: TerritoryRegion | null = null;
+  private pendingOwnedTerritories: NetTerritory[] = [];
   private pendingRemoteTerritories: NetTerritory[] = [];
   private onFollowChange?: (following: boolean) => void;
 
@@ -84,8 +83,8 @@ export class TerrainMapController {
       this.stripHeavyLayers();
       this.ensureTerritoryLayers();
       this.loaded = true;
-      if (this.pendingTerritory) {
-        this.renderTerritory(this.pendingTerritory);
+      if (this.pendingOwnedTerritories.length > 0) {
+        this.renderOwnedTerritories(this.pendingOwnedTerritories);
       }
       if (this.pendingRemoteTerritories.length > 0) {
         this.renderRemoteTerritories(this.pendingRemoteTerritories);
@@ -268,33 +267,38 @@ export class TerrainMapController {
     }
   }
 
-  public renderTerritory(territory: TerritoryRegion): void {
-    this.pendingTerritory = territory;
+  public renderOwnedTerritories(territories: NetTerritory[]): void {
+    this.pendingOwnedTerritories = territories;
     if (!this.loaded) return;
     this.ensureTerritoryLayers();
     const src = this.map.getSource('home-territory') as GeoJSONSource | undefined;
     if (!src) return;
 
-    src.setData({
-      type: 'FeatureCollection',
-      features: [
+    const features: GeoJSON.Feature[] = [];
+    for (const t of territories) {
+      features.push(
         {
           type: 'Feature',
-          properties: { name: territory.name, areaKm2: territory.areaKm2 },
+          properties: { id: t.id, name: t.name, areaKm2: t.areaKm2 },
           geometry: {
             type: 'Polygon',
-            coordinates: [territory.ring],
+            coordinates: [t.ring],
           },
         },
         {
           type: 'Feature',
-          properties: { name: territory.name },
+          properties: { id: t.id, name: t.name },
           geometry: {
             type: 'Point',
-            coordinates: [territory.centerLng, territory.centerLat],
+            coordinates: [t.centerLng, t.centerLat],
           },
-        },
-      ],
+        }
+      );
+    }
+
+    src.setData({
+      type: 'FeatureCollection',
+      features,
     });
   }
 

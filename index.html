@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>GlobeJet — Milestone 6: Health Bars & Dogfight</title>
+    <title>GlobeJet — Milestone 7A: Territory Capture</title>
   </head>
   <body>
     <div id="map"></div>
@@ -28,15 +28,15 @@
     <div class="hud-top-left">
       <div class="brand">
         GLOBEJET
-        <span class="badge">M6 • DOGFIGHT</span>
+        <span class="badge">M7A • CAPTURE</span>
         <span class="online-badge" id="hud-online">CONNECTING…</span>
       </div>
       <div class="telemetry" id="telemetry">
         <span>PILOT <strong id="hud-pilot">—</strong></span>
+        <span>ZONES <strong id="hud-zones">0</strong></span>
         <span>JET <strong id="hud-jet">—</strong></span>
         <span>HP <strong id="hud-hp" class="hp-good">100/100</strong></span>
         <span>STATE <strong id="hud-state">SETUP</strong></span>
-        <span>BASE <strong id="hud-base">—</strong></span>
         <span>SPD <strong id="hud-speed">0 km/h</strong></span>
         <span>HDG <strong id="hud-heading">0° N</strong></span>
         <span>AMMO <strong id="hud-ammo">40/40</strong></span>
@@ -44,6 +44,13 @@
     </div>
 
     <div id="combat-toast" class="combat-toast hidden"></div>
+
+    <div id="respawn-overlay" class="respawn-overlay hidden">
+      <div class="respawn-card">
+        <div class="respawn-title">ALL TERRITORIES LOST</div>
+        <div class="respawn-sub" id="respawn-countdown">Deploying fresh base in 15s…</div>
+      </div>
+    </div>
 
     <div class="hud-top-right">
       <button id="btn-center-jet" class="hud-btn center-btn following" title="Center camera on your main jet (C)">
@@ -70,11 +77,11 @@
       <div id="steer-row" class="steer-row hidden">
         <button id="btn-bank-left" class="steer-btn" title="Bank Left (A / ←)">◀ BANK LEFT</button>
         <button id="btn-fire" class="fire-btn" title="Fire Guns (Hold F)">🔫 FIRE (F) 40</button>
-        <button id="btn-boost" class="boost-btn ready" title="3x Speed Boost for 15s (Space)">⚡ BOOST (Space)</button>
+        <button id="btn-boost" class="boost-btn ready" title="Hold Space for 3x Speed Boost (up to 15s)">⚡ HOLD BOOST (15s)</button>
         <button id="btn-bank-right" class="steer-btn" title="Bank Right (D / →)">BANK RIGHT ▶</button>
       </div>
       <div class="hint-bar" id="hint-bar">
-        Click Jet: Switch Main • Double-Click Jet → Click Map: Lock & Orbit 5km • F: Fire • Space: Boost • A/D: Steer
+        Click Jet: Switch Main • Double-Click Jet → Click Map: Lock & Orbit 5km • Hold F: Fire • Hold Space: 3x Boost • A/D: Steer
       </div>
     </div>
 

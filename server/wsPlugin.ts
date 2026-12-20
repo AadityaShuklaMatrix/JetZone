@@ -6,6 +6,7 @@ import type {
   NetJetState,
   NetShotEvent,
   NetTerritory,
+  NetTerritoryCapturedEvent,
   ServerMessage,
 } from '../src/netProtocol';
 
@@ -13,8 +14,8 @@ interface ConnectedPlayer {
   id: string;
   callsign: string;
   socket: WebSocket;
-  territory: NetTerritory | null;
   jets: Map<string, NetJetState>;
+  nextJetSeq: number;
 }
 
 interface ServerBullet {
@@ -36,6 +37,7 @@ const BULLET_DAMAGE = 5;
 const BULLET_MAX_RANGE_KM = 4;
 const JET_HIT_RADIUS_KM = 0.25;
 const SIM_TICK_MS = 33;
+const WIPEOUT_RESPAWN_DELAY_SEC = 15;
 
 function advanceCoords(
   lat: number,
@@ -106,6 +108,7 @@ export function globeJetWsPlugin(): Plugin {
 
       const wss = new WebSocketServer({ noServer: true });
       const players = new Map<string, ConnectedPlayer>();
+      const territories = new Map<string, NetTerritory>();
       const activeBullets: ServerBullet[] = [];
       let simTimer: ReturnType<typeof setInterval> | null = null;
       let lastSimMs = Date.now();
@@ -159,7 +162,6 @@ export function globeJetWsPlugin(): Plugin {
 
           let hitDetected = false;
 
-          // Check against all flying enemy jets
           for (const targetPlayer of players.values()) {
             if (targetPlayer.id === b.ownerId) continue;
 
@@ -197,22 +199,59 @@ export function globeJetWsPlugin(): Plugin {
                 };
                 broadcastAll({ type: 'JET_HIT', hit: hitEvent });
 
-                // Milestone 6: reset shot-down jet to its home base at 100 HP so dogfighting continues cleanly
                 if (destroyed) {
-                  const baseLat = targetPlayer.territory?.centerLat ?? targetJet.lat;
-                  const baseLng = targetPlayer.territory?.centerLng ?? targetJet.lng;
-                  targetJet.lat = baseLat;
-                  targetJet.lng = baseLng;
-                  targetJet.headingDeg = 0;
-                  targetJet.speedKmh = 0;
-                  targetJet.turnRateDegPerSec = 0;
-                  targetJet.flying = false;
-                  targetJet.hp = targetJet.maxHp;
-                  targetJet.boostPhase = 'ready';
-                  targetJet.boostTimerSec = 0;
-                  targetJet.waypoint = null;
-                  targetJet.timestampMs = now;
-                  broadcastAll({ type: 'JET_STATE', jet: targetJet });
+                  // Remove destroyed jet from victim
+                  targetPlayer.jets.delete(targetJet.id);
+
+                  const attacker = players.get(b.ownerId);
+                  let capturedTerritory: NetTerritory | null = null;
+                  let spawnedJet: NetJetState | null = null;
+
+                  // Transfer the destroyed flying jet's home territory to the attacker
+                  const parentTerr = territories.get(targetJet.parentTerritoryId);
+                  if (parentTerr && parentTerr.ownerId === targetPlayer.id && attacker) {
+                    parentTerr.ownerId = attacker.id;
+                    parentTerr.ownerCallsign = attacker.callsign;
+                    capturedTerritory = { ...parentTerr };
+
+                    const jetSeq = attacker.nextJetSeq++;
+                    spawnedJet = {
+                      id: `${attacker.id}-j${jetSeq}`,
+                      ownerId: attacker.id,
+                      ownerCallsign: attacker.callsign,
+                      parentTerritoryId: parentTerr.id,
+                      label: `J${jetSeq}`,
+                      lat: parentTerr.centerLat,
+                      lng: parentTerr.centerLng,
+                      headingDeg: 0,
+                      speedKmh: 0,
+                      turnRateDegPerSec: 0,
+                      flying: false,
+                      hp: 100,
+                      maxHp: 100,
+                      boostPhase: 'ready',
+                      boostTimerSec: 15,
+                      waypoint: null,
+                      timestampMs: now,
+                    };
+                    attacker.jets.set(spawnedJet.id, spawnedJet);
+                  }
+
+                  const victimWipedOut = targetPlayer.jets.size === 0;
+                  const captureEvent: NetTerritoryCapturedEvent = {
+                    destroyedJetId: targetJet.id,
+                    destroyedJetLabel: targetJet.label,
+                    victimOwnerId: targetPlayer.id,
+                    victimCallsign: targetPlayer.callsign,
+                    attackerOwnerId: b.ownerId,
+                    attackerCallsign: b.attackerCallsign,
+                    capturedTerritory,
+                    spawnedJet,
+                    victimWipedOut,
+                    respawnDelaySec: WIPEOUT_RESPAWN_DELAY_SEC,
+                    timestampMs: now,
+                  };
+                  broadcastAll({ type: 'TERRITORY_CAPTURED', capture: captureEvent });
                 }
 
                 hitDetected = true;
@@ -254,18 +293,20 @@ export function globeJetWsPlugin(): Plugin {
           id: playerId,
           callsign: defaultCallsign,
           socket: ws,
-          territory: null,
           jets: new Map(),
+          nextJetSeq: 2,
         };
         players.set(playerId, player);
 
-        const territories: NetTerritory[] = [];
-        const jets: NetJetState[] = [];
+        const existingTerritories: NetTerritory[] = [];
+        const existingJets: NetJetState[] = [];
+        for (const t of territories.values()) {
+          if (t.ownerId !== playerId) existingTerritories.push(t);
+        }
         for (const [otherId, other] of players) {
           if (otherId === playerId) continue;
-          if (other.territory) territories.push(other.territory);
           for (const j of other.jets.values()) {
-            jets.push(j);
+            existingJets.push(j);
           }
         }
 
@@ -274,8 +315,8 @@ export function globeJetWsPlugin(): Plugin {
           playerId,
           callsign: defaultCallsign,
           serverTimeMs: Date.now(),
-          territories,
-          jets,
+          territories: existingTerritories,
+          jets: existingJets,
         });
 
         ws.on('message', (raw) => {
@@ -290,11 +331,13 @@ export function globeJetWsPlugin(): Plugin {
 
           if (msg.type === 'JOIN') {
             player.callsign = msg.callsign?.trim() || defaultCallsign;
-            player.territory = {
+            const terr: NetTerritory = {
               ...msg.territory,
               ownerId: player.id,
               ownerCallsign: player.callsign,
             };
+            territories.set(terr.id, terr);
+
             player.jets.clear();
             const joinedJets: NetJetState[] = [];
             for (const j of msg.jets) {
@@ -302,6 +345,7 @@ export function globeJetWsPlugin(): Plugin {
                 ...j,
                 ownerId: player.id,
                 ownerCallsign: player.callsign,
+                parentTerritoryId: j.parentTerritoryId || terr.id,
                 hp: j.hp ?? 100,
                 maxHp: j.maxHp ?? 100,
                 timestampMs: now,
@@ -309,21 +353,22 @@ export function globeJetWsPlugin(): Plugin {
               player.jets.set(stamped.id, stamped);
               joinedJets.push(stamped);
             }
+            player.nextJetSeq = Math.max(player.nextJetSeq, joinedJets.length + 1);
 
             broadcastExcept(player.id, {
               type: 'PLAYER_JOINED',
               playerId: player.id,
               callsign: player.callsign,
-              territory: player.territory,
+              territory: terr,
               jets: joinedJets,
             });
           } else if (msg.type === 'JET_UPDATE') {
-            // Preserve server-authoritative HP so client updates never overwrite combat damage
             const prev = player.jets.get(msg.jet.id);
             const stamped: NetJetState = {
               ...msg.jet,
               ownerId: player.id,
               ownerCallsign: player.callsign,
+              parentTerritoryId: prev?.parentTerritoryId ?? msg.jet.parentTerritoryId,
               hp: prev ? prev.hp : (msg.jet.hp ?? 100),
               maxHp: prev ? prev.maxHp : (msg.jet.maxHp ?? 100),
               timestampMs: now,
@@ -362,6 +407,11 @@ export function globeJetWsPlugin(): Plugin {
 
         ws.on('close', () => {
           players.delete(playerId);
+          for (const [tid, t] of territories) {
+            if (t.ownerId === playerId) {
+              territories.delete(tid);
+            }
+          }
           broadcastExcept(playerId, {
             type: 'PLAYER_LEFT',
             playerId,

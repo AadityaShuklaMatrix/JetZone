@@ -8,9 +8,12 @@ export class FlightInput {
   private keyLeft = false;
   private keyRight = false;
   private keyFire = false;
+  private keyBoost = false;
+  private suppressSpaceUntilRelease = false;
   private btnLeft = false;
   private btnRight = false;
   private btnFire = false;
+  private btnBoost = false;
 
   constructor() {
     window.addEventListener('keydown', this.onKeyDown);
@@ -28,6 +31,40 @@ export class FlightInput {
 
   public isFiring(): boolean {
     return this.keyFire || this.btnFire;
+  }
+
+  public isBoosting(): boolean {
+    return (this.keyBoost && !this.suppressSpaceUntilRelease) || this.btnBoost;
+  }
+
+  public suppressSpaceBoostUntilRelease(): void {
+    this.suppressSpaceUntilRelease = true;
+  }
+
+  public bindBoostButton(element: HTMLElement): () => void {
+    const setActive = (active: boolean) => {
+      this.btnBoost = active;
+      element.classList.toggle('active', active);
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      e.preventDefault();
+      element.setPointerCapture?.(e.pointerId);
+      setActive(true);
+    };
+    const onPointerUp = () => setActive(false);
+
+    element.addEventListener('pointerdown', onPointerDown);
+    element.addEventListener('pointerup', onPointerUp);
+    element.addEventListener('pointercancel', onPointerUp);
+    element.addEventListener('lostpointercapture', onPointerUp);
+
+    return () => {
+      element.removeEventListener('pointerdown', onPointerDown);
+      element.removeEventListener('pointerup', onPointerUp);
+      element.removeEventListener('pointercancel', onPointerUp);
+      element.removeEventListener('lostpointercapture', onPointerUp);
+    };
   }
 
   public bindFireButton(element: HTMLElement): () => void {
@@ -94,6 +131,9 @@ export class FlightInput {
       this.keyRight = true;
     } else if (key === 'f') {
       this.keyFire = true;
+    } else if (key === ' ') {
+      e.preventDefault();
+      this.keyBoost = true;
     }
   };
 
@@ -105,6 +145,9 @@ export class FlightInput {
       this.keyRight = false;
     } else if (key === 'f') {
       this.keyFire = false;
+    } else if (key === ' ') {
+      this.keyBoost = false;
+      this.suppressSpaceUntilRelease = false;
     }
   };
 
@@ -112,9 +155,12 @@ export class FlightInput {
     this.keyLeft = false;
     this.keyRight = false;
     this.keyFire = false;
+    this.keyBoost = false;
+    this.suppressSpaceUntilRelease = false;
     this.btnLeft = false;
     this.btnRight = false;
     this.btnFire = false;
+    this.btnBoost = false;
   };
 
   public destroy(): void {

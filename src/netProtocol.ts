@@ -1,6 +1,7 @@
 import type { BoostPhase, WaypointOrder } from './flightModel';
 
 export interface NetTerritory {
+  id: string;
   ownerId: string;
   ownerCallsign: string;
   name: string;
@@ -14,6 +15,7 @@ export interface NetJetState {
   id: string;
   ownerId: string;
   ownerCallsign: string;
+  parentTerritoryId: string;
   label: string;
   lat: number;
   lng: number;
@@ -53,6 +55,20 @@ export interface NetJetHitEvent {
   destroyed: boolean;
   hitLat: number;
   hitLng: number;
+  timestampMs: number;
+}
+
+export interface NetTerritoryCapturedEvent {
+  destroyedJetId: string;
+  destroyedJetLabel: string;
+  victimOwnerId: string;
+  victimCallsign: string;
+  attackerOwnerId: string;
+  attackerCallsign: string;
+  capturedTerritory: NetTerritory | null;
+  spawnedJet: NetJetState | null;
+  victimWipedOut: boolean;
+  respawnDelaySec: number;
   timestampMs: number;
 }
 
@@ -99,6 +115,10 @@ export type ServerMessage =
   | {
       type: 'JET_HIT';
       hit: NetJetHitEvent;
+    }
+  | {
+      type: 'TERRITORY_CAPTURED';
+      capture: NetTerritoryCapturedEvent;
     }
   | {
       type: 'PLAYER_LEFT';
