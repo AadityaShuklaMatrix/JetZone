@@ -638,6 +638,8 @@ describe('GameWorldCore — exhaustive security, anti-cheat, combat, and offline
         passwordHash: null,
         authProvider: 'email',
       });
+      const charlieClient = makeMockClient('sock-charlie-2');
+      world.handleConnect(charlie.id, charlieClient.socket);
       world.handleMessage(
         charlie.id,
         JSON.stringify({
@@ -764,6 +766,116 @@ describe('GameWorldCore — exhaustive security, anti-cheat, combat, and offline
       world.handleDisconnect(alpha.id, alphaClient.socket.id);
       expect(world.hasDisconnectedAirborneJets()).toBe(false);
       expect(persistence.jets.get('alpha-j1')!.waypoint).toBeNull();
+    });
+  });
+
+  describe('CRITICAL #5: Adversarial WebSocket flood & garbage-storm stress tests', () => {
+    it('throttles and kicks a client blasting 5,000 valid JET_UPDATE packets in 1 tick while keeping Bravo unaffected', () => {
+      // Alpha takes off legitimately first
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-j1', 'terr-alpha', 37.77, -122.42, {
+            flying: true,
+            speedKmh: 1000,
+          }),
+        })
+      );
+      bravoClient.messages.length = 0;
+
+      // Attacker blasts 5,000 valid JET_UPDATE frames in a single burst
+      const floodPayload = JSON.stringify({
+        type: 'JET_UPDATE',
+        jet: makeJetPayload('alpha-j1', 'terr-alpha', 37.77, -122.42, {
+          flying: true,
+          speedKmh: 1000,
+        }),
+      });
+      for (let i = 0; i < 5000; i++) {
+        world.handleMessage(alpha.id, floodPayload);
+      }
+
+      // Alpha must be disconnected with 4008 (Rate limit exceeded)
+      expect(alphaClient.closedWith).toEqual({ code: 4008, reason: 'Rate limit exceeded' });
+      expect(world.getOnlineCount()).toBe(1);
+
+      // Broadcasts to Bravo must be strictly bounded by the burst cap (<= 60 JET_STATE + 1 return-to-base + 1 PLAYER_LEFT)
+      const jetStateBroadcasts = bravoClient.messages.filter((m) => m.type === 'JET_STATE');
+      expect(jetStateBroadcasts.length).toBeLessThanOrEqual(61);
+      expect(bravoClient.messages.some((m) => m.type === 'PLAYER_LEFT' && m.playerId === alpha.id)).toBe(true);
+
+      // Legitimate player Bravo is completely unaffected and can still take off cleanly
+      world.handleMessage(
+        bravo.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('bravo-j1', 'terr-bravo', 37.78, -122.42, {
+            flying: true,
+            speedKmh: 1500,
+          }),
+        })
+      );
+      expect(bravoClient.closedWith).toBeNull();
+      expect(persistence.jets.get('bravo-j1')!.flying).toBe(true);
+      expect(persistence.jets.get('bravo-j1')!.speedKmh).toBe(1500);
+    });
+
+    it('rapidly kicks a client sending malformed JSON or >64 KB garbage storms without crashing or broadcasting', () => {
+      bravoClient.messages.length = 0;
+
+      // Attacker sends 200 garbage / malformed JSON frames
+      for (let i = 0; i < 200; i++) {
+        world.handleMessage(alpha.id, '{not-valid-json!!!' + i);
+      }
+
+      expect(alphaClient.closedWith).toEqual({ code: 4008, reason: 'Rate limit exceeded' });
+      expect(world.getOnlineCount()).toBe(1);
+      // Zero game-state broadcasts leaked to Bravo (only PLAYER_LEFT on kick)
+      expect(bravoClient.messages.filter((m) => m.type !== 'PLAYER_LEFT')).toHaveLength(0);
+
+      // Separate attacker blasting oversized >64 KB frames also gets kicked cleanly
+      const hugeGarbage = 'X'.repeat(70_000);
+      for (let i = 0; i < 50; i++) {
+        world.handleMessage(bravo.id, hugeGarbage);
+      }
+      expect(bravoClient.closedWith).toEqual({ code: 4008, reason: 'Rate limit exceeded' });
+      expect(world.getOnlineCount()).toBe(0);
+    });
+
+    it('allows sustained normal gameplay (~20 updates/sec + firing) indefinitely without throttling or kicking', () => {
+      // Alpha takes off
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-j1', 'terr-alpha', 37.77, -122.42, {
+            flying: true,
+            speedKmh: 1000,
+          }),
+        })
+      );
+      bravoClient.messages.length = 0;
+
+      // Simulate 5 full seconds of active maneuvering (20 JET_UPDATE/sec = 100 packets)
+      for (let i = 0; i < 100; i++) {
+        vi.advanceTimersByTime(50);
+        world.handleMessage(
+          alpha.id,
+          JSON.stringify({
+            type: 'JET_UPDATE',
+            jet: makeJetPayload('alpha-j1', 'terr-alpha', 37.77, -122.42, {
+              flying: true,
+              speedKmh: 1000,
+              headingDeg: (i * 5) % 360,
+            }),
+          })
+        );
+      }
+
+      expect(alphaClient.closedWith).toBeNull();
+      expect(world.getOnlineCount()).toBe(2);
+      expect(bravoClient.messages.filter((m) => m.type === 'JET_STATE')).toHaveLength(100);
     });
   });
 });

@@ -81,6 +81,10 @@ const MAX_JET_SPEED_KMH = 4200; // 3000 max throttle + 1000 boost + margin
 const MAX_TURN_RATE_DEG_PER_SEC = 150;
 const MAX_OWNED_JETS = 6;
 const MAX_WS_MESSAGE_BYTES = 65_536;
+const WS_RATE_BURST = 60;
+const WS_RATE_REFILL_PER_SEC = 40;
+const WS_RATE_MAX_VIOLATIONS = 30;
+const WS_MALFORMED_VIOLATION_WEIGHT = 3;
 const CRUISE_TURN_RATE_DEG_PER_SEC = 75;
 const LANDING_TOUCHDOWN_RADIUS_KM = 0.35;
 const AUTOPILOT_BROADCAST_MS = 250;
@@ -90,6 +94,12 @@ interface ServerJetAmmo {
   ammo: number;
   lastRefillMs: number;
   lastShotMs: number;
+}
+
+interface SocketRateLimitState {
+  tokens: number;
+  lastRefillMs: number;
+  violations: number;
 }
 
 function isFiniteNum(value: unknown): value is number {
@@ -232,6 +242,7 @@ export class GameWorldCore {
   private readonly territories = new Map<string, NetTerritory>();
   private readonly jets = new Map<string, NetJetState>();
   private readonly connected = new Map<string, ClientSocket>();
+  private readonly socketRateLimits = new Map<string, SocketRateLimitState>();
   private readonly activeBullets: ServerBullet[] = [];
   private readonly jetAmmo = new Map<string, ServerJetAmmo>();
 
@@ -422,6 +433,11 @@ export class GameWorldCore {
     // Register the new socket BEFORE closing the old one so prev's close handler
     // sees a different socketId and never triggers disconnect return-to-base.
     this.connected.set(userId, socket);
+    this.socketRateLimits.set(userId, {
+      tokens: WS_RATE_BURST,
+      lastRefillMs: Date.now(),
+      violations: 0,
+    });
     if (prev && prev.id !== socket.id) {
       try {
         prev.close?.(4000, 'Replaced by new session');
@@ -484,6 +500,7 @@ export class GameWorldCore {
     const current = this.connected.get(userId);
     if (!current || current.id !== socketId) return;
     this.connected.delete(userId);
+    this.socketRateLimits.delete(userId);
 
     const now = Date.now();
     for (const jet of this.jets.values()) {
@@ -582,20 +599,82 @@ export class GameWorldCore {
     return true;
   }
 
+  private consumeWsRateToken(userId: string, nowMs: number): boolean {
+    let state = this.socketRateLimits.get(userId);
+    if (!state) {
+      state = { tokens: WS_RATE_BURST, lastRefillMs: nowMs, violations: 0 };
+      this.socketRateLimits.set(userId, state);
+    }
+
+    const elapsedSec = Math.max(0, (nowMs - state.lastRefillMs) / 1000);
+    if (elapsedSec > 0) {
+      state.tokens = Math.min(WS_RATE_BURST, state.tokens + elapsedSec * WS_RATE_REFILL_PER_SEC);
+      state.lastRefillMs = nowMs;
+    }
+
+    if (state.tokens >= 1) {
+      state.tokens -= 1;
+      if (state.tokens >= WS_RATE_BURST * 0.5 && state.violations > 0) {
+        state.violations = Math.max(0, state.violations - 1);
+      }
+      return true;
+    }
+
+    state.violations += 1;
+    if (state.violations >= WS_RATE_MAX_VIOLATIONS) {
+      this.kickFloodingSocket(userId);
+    }
+    return false;
+  }
+
+  private penalizeWsMalformed(userId: string): void {
+    const state = this.socketRateLimits.get(userId);
+    if (!state) return;
+    state.tokens = Math.max(0, state.tokens - WS_MALFORMED_VIOLATION_WEIGHT);
+    state.violations += WS_MALFORMED_VIOLATION_WEIGHT;
+    if (state.violations >= WS_RATE_MAX_VIOLATIONS) {
+      this.kickFloodingSocket(userId);
+    }
+  }
+
+  private kickFloodingSocket(userId: string): void {
+    const sock = this.connected.get(userId);
+    if (sock) {
+      this.handleDisconnect(userId, sock.id);
+      try {
+        sock.close?.(4008, 'Rate limit exceeded');
+      } catch {
+        // Ignore broken socket
+      }
+    }
+  }
+
   public handleMessage(userId: string, raw: string): void {
     const account = this.accounts.get(userId);
     if (!account) return;
-    if (typeof raw !== 'string' || raw.length > MAX_WS_MESSAGE_BYTES) return;
+    if (!this.connected.has(userId)) return;
+
+    const now = Date.now();
+    // O(1) per-socket token-bucket flood guard runs BEFORE JSON.parse so attackers
+    // cannot burn server CPU or broadcast bandwidth with packet/garbage storms.
+    if (!this.consumeWsRateToken(userId, now)) return;
+
+    if (typeof raw !== 'string' || raw.length > MAX_WS_MESSAGE_BYTES) {
+      this.penalizeWsMalformed(userId);
+      return;
+    }
 
     let msg: ClientMessage;
     try {
       msg = JSON.parse(raw) as ClientMessage;
     } catch {
+      this.penalizeWsMalformed(userId);
       return;
     }
-    if (!msg || typeof msg !== 'object') return;
-
-    const now = Date.now();
+    if (!msg || typeof msg !== 'object') {
+      this.penalizeWsMalformed(userId);
+      return;
+    }
 
     if (msg.type === 'JOIN') {
       if (!isValidTerritoryPayload(msg.territory) || !Array.isArray(msg.jets)) return;
