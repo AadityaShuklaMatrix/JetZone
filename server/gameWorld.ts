@@ -66,15 +66,78 @@ interface ServerBullet {
 const METERS_PER_DEG_LAT = 111_320;
 const BULLET_DAMAGE = 5;
 const BULLET_MAX_RANGE_KM = 4;
+const BULLET_MIN_SPEED_KMH = 3000;
+const BULLET_MAX_SPEED_KMH = 6600;
+const BULLET_MAX_AMMO = 40;
+const BULLET_REFILL_AMOUNT = 10;
+const BULLET_REFILL_INTERVAL_MS = 10_000;
+const BULLET_MIN_FIRE_INTERVAL_MS = 80;
 const JET_HIT_RADIUS_KM = 0.25;
 const REPAIR_TICK_MS = 500;
 const REPAIR_HP_PER_TICK = 5; // +10 HP/sec while landed
 const WIPEOUT_RESPAWN_DELAY_SEC = 15;
 const CRUISE_SPEED_KMH = 1000;
+const MAX_JET_SPEED_KMH = 4200; // 3000 max throttle + 1000 boost + margin
+const MAX_TURN_RATE_DEG_PER_SEC = 150;
+const MAX_OWNED_JETS = 6;
+const MAX_WS_MESSAGE_BYTES = 65_536;
 const CRUISE_TURN_RATE_DEG_PER_SEC = 75;
 const LANDING_TOUCHDOWN_RADIUS_KM = 0.35;
 const AUTOPILOT_BROADCAST_MS = 250;
 const AUTOPILOT_PERSIST_MS = 2000;
+
+interface ServerJetAmmo {
+  ammo: number;
+  lastRefillMs: number;
+  lastShotMs: number;
+}
+
+function isFiniteNum(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isValidCoord(lat: unknown, lng: unknown): boolean {
+  return isFiniteNum(lat) && isFiniteNum(lng) && lat >= -85 && lat <= 85 && lng >= -180 && lng <= 180;
+}
+
+function isValidWaypoint(wp: unknown): boolean {
+  if (wp === null || wp === undefined) return true;
+  if (typeof wp !== 'object') return false;
+  const w = wp as Record<string, unknown>;
+  return (
+    isValidCoord(w.lat, w.lng) &&
+    isFiniteNum(w.orbitRadiusKm) &&
+    w.orbitRadiusKm >= 0 &&
+    w.orbitRadiusKm <= 50 &&
+    (w.phase === 'enroute' || w.phase === 'orbiting' || w.phase === 'landing')
+  );
+}
+
+function isValidTerritoryPayload(t: unknown): t is Omit<NetTerritory, 'ownerId' | 'ownerCallsign'> {
+  if (!t || typeof t !== 'object') return false;
+  const terr = t as Record<string, unknown>;
+  if (typeof terr.id !== 'string' || terr.id.length === 0 || terr.id.length > 96) return false;
+  if (typeof terr.name !== 'string' || terr.name.length > 80) return false;
+  if (!isValidCoord(terr.centerLat, terr.centerLng)) return false;
+  if (!isFiniteNum(terr.areaKm2) || terr.areaKm2 < 0.5 || terr.areaKm2 > 60) return false;
+  if (!Array.isArray(terr.ring) || terr.ring.length < 3 || terr.ring.length > 256) return false;
+  for (const pt of terr.ring) {
+    if (!Array.isArray(pt) || pt.length < 2 || !isValidCoord(pt[1], pt[0])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sanitizeJetCallsign(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const cleaned = raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 16);
+  return cleaned.length >= 2 ? cleaned : fallback;
+}
 
 function wrapHeadingDeg(deg: number): number {
   const m = deg % 360;
@@ -169,6 +232,7 @@ export class GameWorldCore {
   private readonly jets = new Map<string, NetJetState>();
   private readonly connected = new Map<string, ClientSocket>();
   private readonly activeBullets: ServerBullet[] = [];
+  private readonly jetAmmo = new Map<string, ServerJetAmmo>();
 
   private lastSimMs = Date.now();
   private lastRepairMs = Date.now();
@@ -190,6 +254,8 @@ export class GameWorldCore {
     for (const sess of snap.sessions) {
       if (sess.expiresAtMs > now) {
         this.sessions.set(sess.tokenHash, sess);
+      } else {
+        this.persistence.deleteSession(sess.tokenHash);
       }
     }
     for (const terr of snap.territories) {
@@ -209,6 +275,14 @@ export class GameWorldCore {
 
   public findAccountById(userId: string): UserAccount | null {
     return this.accounts.get(userId) ?? null;
+  }
+
+  public findAccountByGoogleSub(googleSub: string): UserAccount | null {
+    if (!googleSub) return null;
+    for (const acc of this.accounts.values()) {
+      if (acc.googleSub === googleSub) return acc;
+    }
+    return null;
   }
 
   public createAccount(params: {
@@ -454,9 +528,60 @@ export class GameWorldCore {
 
   // ---- Incoming Client Messages ----
 
+  private countOwnedJets(ownerId: string): number {
+    let count = 0;
+    for (const j of this.jets.values()) {
+      if (j.ownerId === ownerId) count++;
+    }
+    return count;
+  }
+
+  private countOwnedTerritories(ownerId: string): number {
+    let count = 0;
+    for (const t of this.territories.values()) {
+      if (t.ownerId === ownerId) count++;
+    }
+    return count;
+  }
+
+  private consumeServerAmmo(jetId: string, nowMs: number): boolean {
+    let state = this.jetAmmo.get(jetId);
+    if (!state) {
+      state = { ammo: BULLET_MAX_AMMO, lastRefillMs: nowMs, lastShotMs: 0 };
+      this.jetAmmo.set(jetId, state);
+    }
+
+    if (nowMs - state.lastShotMs < BULLET_MIN_FIRE_INTERVAL_MS) {
+      return false;
+    }
+
+    if (state.ammo < BULLET_MAX_AMMO) {
+      const elapsed = nowMs - state.lastRefillMs;
+      const ticks = Math.floor(elapsed / BULLET_REFILL_INTERVAL_MS);
+      if (ticks > 0) {
+        state.ammo = Math.min(BULLET_MAX_AMMO, state.ammo + ticks * BULLET_REFILL_AMOUNT);
+        state.lastRefillMs += ticks * BULLET_REFILL_INTERVAL_MS;
+      }
+    } else {
+      state.lastRefillMs = nowMs;
+    }
+
+    if (state.ammo <= 0) {
+      return false;
+    }
+
+    if (state.ammo === BULLET_MAX_AMMO) {
+      state.lastRefillMs = nowMs;
+    }
+    state.ammo -= 1;
+    state.lastShotMs = nowMs;
+    return true;
+  }
+
   public handleMessage(userId: string, raw: string): void {
     const account = this.accounts.get(userId);
     if (!account) return;
+    if (typeof raw !== 'string' || raw.length > MAX_WS_MESSAGE_BYTES) return;
 
     let msg: ClientMessage;
     try {
@@ -464,44 +589,81 @@ export class GameWorldCore {
     } catch {
       return;
     }
+    if (!msg || typeof msg !== 'object') return;
 
     const now = Date.now();
 
     if (msg.type === 'JOIN') {
-      const nextCallsign = msg.callsign?.trim() || account.callsign;
+      if (!isValidTerritoryPayload(msg.territory) || !Array.isArray(msg.jets)) return;
+
+      const existingTerr = this.territories.get(msg.territory.id);
+      // Never allow overwriting another player's territory
+      if (existingTerr && existingTerr.ownerId !== account.id) return;
+      // Only allow claiming a new starter territory when the player currently owns 0 territories
+      if (!existingTerr && this.countOwnedTerritories(account.id) > 0) return;
+
+      const nextCallsign = sanitizeJetCallsign(msg.callsign, account.callsign);
       if (nextCallsign !== account.callsign) {
         account.callsign = nextCallsign;
         this.persistence.saveAccount(account);
       }
 
-      const terr: NetTerritory = {
-        ...msg.territory,
-        ownerId: account.id,
-        ownerCallsign: account.callsign,
-      };
+      const terr: NetTerritory = existingTerr
+        ? { ...existingTerr, ownerCallsign: account.callsign }
+        : {
+            ...msg.territory,
+            name: msg.territory.name.trim().slice(0, 64) || 'Home Base',
+            ownerId: account.id,
+            ownerCallsign: account.callsign,
+          };
       this.territories.set(terr.id, terr);
       this.persistence.saveTerritory(terr);
 
       const joinedJets: NetJetState[] = [];
-      for (const j of msg.jets) {
+      let ownedJetsCount = this.countOwnedJets(account.id);
+      for (const j of msg.jets.slice(0, MAX_OWNED_JETS)) {
+        if (!j || typeof j.id !== 'string' || j.id.length === 0 || j.id.length > 96) continue;
+        if (!isValidCoord(j.lat, j.lng) || !isFiniteNum(j.headingDeg)) continue;
+
         const existing = this.jets.get(j.id);
-        if (existing && existing.ownerId === account.id) {
-          // Never overwrite an already-persisted jet with a stale JOIN replay
-          joinedJets.push(existing);
+        if (existing) {
+          if (existing.ownerId === account.id) {
+            // Never overwrite an already-persisted jet with a stale JOIN replay
+            joinedJets.push(existing);
+          }
           continue;
         }
+        if (ownedJetsCount >= MAX_OWNED_JETS) break;
+
+        const flying = Boolean(j.flying);
+        const speedKmh = flying && isFiniteNum(j.speedKmh)
+          ? Math.max(0, Math.min(MAX_JET_SPEED_KMH, j.speedKmh))
+          : 0;
         const stamped: NetJetState = {
-          ...j,
+          id: j.id,
           ownerId: account.id,
           ownerCallsign: account.callsign,
-          parentTerritoryId: j.parentTerritoryId || terr.id,
-          hp: j.hp ?? 100,
-          maxHp: j.maxHp ?? 100,
+          parentTerritoryId: terr.id,
+          label: typeof j.label === 'string' && j.label.trim() ? j.label.trim().slice(0, 12) : `J${ownedJetsCount + 1}`,
+          lat: j.lat,
+          lng: j.lng,
+          headingDeg: wrapHeadingDeg(j.headingDeg),
+          speedKmh,
+          turnRateDegPerSec: 0,
+          flying,
+          landedTerritoryId: flying ? null : terr.id,
+          pitStopTimerSec: null,
+          hp: 100,
+          maxHp: 100,
+          boostPhase: 'ready',
+          boostTimerSec: 15,
+          waypoint: null,
           timestampMs: now,
         };
         this.jets.set(stamped.id, stamped);
         this.persistence.saveJet(stamped);
         joinedJets.push(stamped);
+        ownedJetsCount++;
       }
       account.nextJetSeq = Math.max(account.nextJetSeq, joinedJets.length + 1);
       this.persistence.saveAccount(account);
@@ -515,16 +677,77 @@ export class GameWorldCore {
         jets: joinedJets,
       });
     } else if (msg.type === 'JET_UPDATE') {
-      const prev = this.jets.get(msg.jet.id);
+      const j = msg.jet;
+      if (!j || typeof j !== 'object' || typeof j.id !== 'string' || j.id.length === 0 || j.id.length > 96) {
+        return;
+      }
+      if (
+        !isValidCoord(j.lat, j.lng) ||
+        !isFiniteNum(j.headingDeg) ||
+        !isFiniteNum(j.speedKmh) ||
+        !isFiniteNum(j.turnRateDegPerSec) ||
+        !isFiniteNum(j.boostTimerSec) ||
+        !isValidWaypoint(j.waypoint)
+      ) {
+        return;
+      }
+
+      const prev = this.jets.get(j.id);
       if (prev && prev.ownerId !== account.id) return;
 
+      const flying = Boolean(j.flying);
+      const speedKmh = flying ? Math.max(0, Math.min(MAX_JET_SPEED_KMH, j.speedKmh)) : 0;
+      const turnRateDegPerSec = flying
+        ? Math.max(-MAX_TURN_RATE_DEG_PER_SEC, Math.min(MAX_TURN_RATE_DEG_PER_SEC, j.turnRateDegPerSec))
+        : 0;
+      const boostPhase =
+        j.boostPhase === 'boosting' || j.boostPhase === 'cooldown' ? j.boostPhase : 'ready';
+      const boostTimerSec = Math.max(0, Math.min(20, j.boostTimerSec));
+
+      if (!prev) {
+        // Only allow creating a brand-new wingman if parked near an owned territory and below fleet cap
+        if (flying) return;
+        if (this.countOwnedJets(account.id) >= MAX_OWNED_JETS) return;
+        const parentTerr = this.territories.get(j.parentTerritoryId);
+        if (!parentTerr || parentTerr.ownerId !== account.id) return;
+        if (approxDistanceKm(j.lat, j.lng, parentTerr.centerLat, parentTerr.centerLng) > 2.5) return;
+      } else if (prev.flying && flying) {
+        // Reject impossible teleportation jumps while airborne
+        const elapsedSec = Math.max(0.05, (now - prev.timestampMs) / 1000);
+        const maxPlausibleKm = (MAX_JET_SPEED_KMH / 3600) * elapsedSec * 1.6 + 2.5;
+        const jumpKm = approxDistanceKm(prev.lat, prev.lng, j.lat, j.lng);
+        if (jumpKm > maxPlausibleKm) {
+          return;
+        }
+      }
+
+      let landedTerritoryId: string | null = null;
+      if (!flying && typeof j.landedTerritoryId === 'string') {
+        const landedTerr = this.territories.get(j.landedTerritoryId);
+        if (landedTerr && landedTerr.ownerId === account.id) {
+          landedTerritoryId = landedTerr.id;
+        }
+      }
+
       const stamped: NetJetState = {
-        ...msg.jet,
+        id: j.id,
         ownerId: account.id,
         ownerCallsign: account.callsign,
-        parentTerritoryId: prev?.parentTerritoryId ?? msg.jet.parentTerritoryId,
-        hp: prev ? prev.hp : (msg.jet.hp ?? 100),
-        maxHp: prev ? prev.maxHp : (msg.jet.maxHp ?? 100),
+        parentTerritoryId: prev?.parentTerritoryId ?? j.parentTerritoryId,
+        label: prev?.label ?? (typeof j.label === 'string' && j.label.trim() ? j.label.trim().slice(0, 12) : 'J1'),
+        lat: j.lat,
+        lng: j.lng,
+        headingDeg: wrapHeadingDeg(j.headingDeg),
+        speedKmh,
+        turnRateDegPerSec,
+        flying,
+        landedTerritoryId,
+        pitStopTimerSec: null,
+        hp: prev ? prev.hp : 100,
+        maxHp: prev ? prev.maxHp : 100,
+        boostPhase,
+        boostTimerSec,
+        waypoint: flying ? j.waypoint ?? null : null,
         timestampMs: now,
       };
       this.jets.set(stamped.id, stamped);
@@ -535,9 +758,37 @@ export class GameWorldCore {
         jet: stamped,
       });
     } else if (msg.type === 'SHOT_FIRED') {
+      const s = msg.shot;
+      if (!s || typeof s !== 'object' || typeof s.jetId !== 'string') return;
+      if (!isFiniteNum(s.headingDeg) || !isFiniteNum(s.speedKmh)) return;
+
+      const shooterJet = this.jets.get(s.jetId);
+      if (!shooterJet || shooterJet.ownerId !== account.id || !shooterJet.flying || shooterJet.hp <= 0) {
+        return;
+      }
+      if (!this.consumeServerAmmo(shooterJet.id, now)) {
+        return;
+      }
+
+      // Anchor bullet origin to the shooter jet's authoritative server position
+      const est = estimateJetPos(shooterJet, now);
+      let originLat = est.lat;
+      let originLng = est.lng;
+      if (isValidCoord(s.lat, s.lng) && approxDistanceKm(est.lat, est.lng, s.lat, s.lng) <= 1.5) {
+        originLat = s.lat;
+        originLng = s.lng;
+      }
+
+      const clampedSpeed = Math.max(BULLET_MIN_SPEED_KMH, Math.min(BULLET_MAX_SPEED_KMH, s.speedKmh));
+      const headingDeg = wrapHeadingDeg(s.headingDeg);
+
       const stampedShot: NetShotEvent = {
-        ...msg.shot,
         ownerId: account.id,
+        jetId: shooterJet.id,
+        lat: originLat,
+        lng: originLng,
+        headingDeg,
+        speedKmh: clampedSpeed,
         timestampMs: now,
       };
       this.broadcastExcept(account.id, {
@@ -558,16 +809,14 @@ export class GameWorldCore {
         damage: BULLET_DAMAGE,
       });
     } else if (msg.type === 'DELETE_JET') {
+      if (typeof msg.jetId !== 'string') return;
       const jet = this.jets.get(msg.jetId);
       if (!jet || jet.ownerId !== account.id || jet.flying) return;
 
-      let ownedCount = 0;
-      for (const j of this.jets.values()) {
-        if (j.ownerId === account.id) ownedCount++;
-      }
-      if (ownedCount <= 1) return;
+      if (this.countOwnedJets(account.id) <= 1) return;
 
       this.jets.delete(jet.id);
+      this.jetAmmo.delete(jet.id);
       this.persistence.deleteJet(jet.id);
       this.broadcastExcept(account.id, {
         type: 'JET_DELETED',
@@ -580,15 +829,17 @@ export class GameWorldCore {
   // ---- Server Simulation Step ----
 
   public step(nowMs: number = Date.now()): boolean {
-    const dtSec = Math.min(0.25, Math.max(0.005, (nowMs - this.lastSimMs) / 1000));
+    const rawDtSec = Math.max(0.005, (nowMs - this.lastSimMs) / 1000);
     this.lastSimMs = nowMs;
+    const bulletDtSec = Math.min(0.25, rawDtSec);
+    const autopilotDtSec = Math.min(2.0, rawDtSec);
 
     if (this.activeBullets.length > 0) {
-      this.stepBullets(nowMs, dtSec);
+      this.stepBullets(nowMs, bulletDtSec);
     }
 
     if (this.hasDisconnectedAirborneJets()) {
-      this.stepDisconnectedAutopilot(nowMs, dtSec);
+      this.stepDisconnectedAutopilot(nowMs, autopilotDtSec);
     }
 
     if (nowMs - this.lastRepairMs >= REPAIR_TICK_MS) {
@@ -651,6 +902,7 @@ export class GameWorldCore {
 
           if (destroyed) {
             this.jets.delete(targetJet.id);
+            this.jetAmmo.delete(targetJet.id);
             this.persistence.deleteJet(targetJet.id);
 
             const attacker = this.accounts.get(b.ownerId);

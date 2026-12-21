@@ -5,6 +5,60 @@ export const SESSION_COOKIE_NAME = 'jetzone_session';
 export const OAUTH_STATE_COOKIE_NAME = 'jetzone_oauth_state';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const PBKDF2_ITERATIONS = 100_000;
+const MAX_PASSWORD_LEN = 128;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const LOGIN_MAX_PER_WINDOW = 10;
+const REGISTER_MAX_PER_WINDOW = 5;
+
+const authRateBuckets = new Map<string, number[]>();
+
+export function resetAuthRateLimiterForTests(): void {
+  authRateBuckets.clear();
+}
+
+function checkRateLimit(bucketKey: string, maxRequests: number, nowMs = Date.now()): boolean {
+  const cutoff = nowMs - RATE_LIMIT_WINDOW_MS;
+  const existing = authRateBuckets.get(bucketKey);
+  const recent = existing ? existing.filter((ts) => ts > cutoff) : [];
+  if (recent.length >= maxRequests) {
+    authRateBuckets.set(bucketKey, recent);
+    return false;
+  }
+  recent.push(nowMs);
+  authRateBuckets.set(bucketKey, recent);
+  // Keep map bounded
+  if (authRateBuckets.size > 2000) {
+    for (const [k, v] of authRateBuckets) {
+      if (v.length === 0 || v[v.length - 1] <= cutoff) {
+        authRateBuckets.delete(k);
+      }
+    }
+  }
+  return true;
+}
+
+function getClientKey(request: Request): string {
+  const cfIp = request.headers.get('cf-connecting-ip');
+  if (cfIp) return cfIp.trim();
+  const xff = request.headers.get('x-forwarded-for');
+  if (xff) return xff.split(',')[0].trim();
+  return 'local';
+}
+
+export function isAllowedOrigin(request: Request, env: AuthEnv): boolean {
+  const originHeader = request.headers.get('origin');
+  if (!originHeader) return true;
+  try {
+    const reqUrl = new URL(request.url);
+    const allowed = new Set<string>([`${reqUrl.protocol}//${reqUrl.host}`]);
+    if (env.APP_ORIGIN) {
+      allowed.add(new URL(env.APP_ORIGIN).origin);
+    }
+    return allowed.has(new URL(originHeader).origin);
+  } catch {
+    return false;
+  }
+}
 
 export interface AuthEnv {
   GOOGLE_CLIENT_ID?: string;
@@ -203,6 +257,10 @@ export async function handleAuthRequest(
   const googleEnabled = Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
   const origin = env.APP_ORIGIN || `${url.protocol}//${url.host}`;
 
+  if (request.method === 'POST' && !isAllowedOrigin(request, env)) {
+    return jsonResponse({ error: 'Cross-site request blocked.' }, 403);
+  }
+
   if (pathname === '/api/auth/me' && request.method === 'GET') {
     const user = await authenticateRequest(request.headers.get('cookie'), world);
     const body: AuthMeResponse = {
@@ -214,6 +272,11 @@ export async function handleAuthRequest(
   }
 
   if (pathname === '/api/auth/register' && request.method === 'POST') {
+    const clientKey = getClientKey(request);
+    if (!checkRateLimit(`reg:${clientKey}`, REGISTER_MAX_PER_WINDOW)) {
+      return jsonResponse({ error: 'Too many signup attempts. Please wait a minute and try again.' }, 429);
+    }
+
     let payload: { email?: string; password?: string; callsign?: string };
     try {
       payload = (await request.json()) as { email?: string; password?: string; callsign?: string };
@@ -228,6 +291,9 @@ export async function handleAuthRequest(
     }
     if (password.length < 8) {
       return jsonResponse({ error: 'Password must be at least 8 characters long.' }, 400);
+    }
+    if (password.length > MAX_PASSWORD_LEN) {
+      return jsonResponse({ error: 'Password is too long.' }, 400);
     }
 
     if (world.findAccountByEmail(email)) {
@@ -270,6 +336,13 @@ export async function handleAuthRequest(
 
     const email = normalizeEmail(payload.email ?? '');
     const password = payload.password ?? '';
+    const clientKey = getClientKey(request);
+    if (!checkRateLimit(`login:${clientKey}:${email}`, LOGIN_MAX_PER_WINDOW)) {
+      return jsonResponse({ error: 'Too many login attempts. Please wait a minute and try again.' }, 429);
+    }
+    if (password.length > MAX_PASSWORD_LEN) {
+      return jsonResponse({ error: 'Invalid email or password.' }, 401);
+    }
     const account = world.findAccountByEmail(email);
 
     if (!account || !account.passwordHash) {
@@ -400,16 +473,26 @@ export async function handleAuthRequest(
     }
 
     const email = normalizeEmail(profile.email);
-    let account = world.findAccountByEmail(email);
+    const googleSub = profile.sub ?? null;
+    let account = googleSub ? world.findAccountByGoogleSub(googleSub) : null;
     if (!account) {
-      const callsign = sanitizeCallsign(profile.given_name || profile.name, email);
-      account = world.createAccount({
-        email,
-        callsign,
-        passwordHash: null,
-        googleSub: profile.sub ?? null,
-        authProvider: 'google',
-      });
+      const existingByEmail = world.findAccountByEmail(email);
+      if (existingByEmail) {
+        if (existingByEmail.authProvider === 'email' && existingByEmail.passwordHash && !existingByEmail.googleSub) {
+          // Do not silently merge Google Sign-In into an unverified password account
+          return Response.redirect(`${origin}/?authError=email_exists_use_password`, 302);
+        }
+        account = existingByEmail;
+      } else {
+        const callsign = sanitizeCallsign(profile.given_name || profile.name, email);
+        account = world.createAccount({
+          email,
+          callsign,
+          passwordHash: null,
+          googleSub,
+          authProvider: 'google',
+        });
+      }
     }
 
     const rawToken = generateToken(32);

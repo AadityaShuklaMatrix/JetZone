@@ -5,6 +5,7 @@
 
 ## Key Files
 - `docs/superpowers/plans/2026-12-20-globejet.md` — Plain-English 13-milestone plan (Git commits compulsory).
+- `docs/superpowers/plans/GameSafetyUpdateSprint.md` — 4-step hardening sprint (server security, Vitest suite, `main.ts` split, baseline tag).
 - `docs/superpowers/specs/2026-12-20-globejet-design.md` — Full gameplay and rules specification.
 - `GEMINI.md` — Workspace MapLibre 60 FPS camera and rendering guardrails.
 - `server/gameWorld.ts` — Pure, runtime-agnostic game simulation (`GameWorldCore`): accounts, sessions, persistent territories/jets, `33ms` bullet hit detection (`5 HP/hit`), `TERRITORY_CAPTURED`, `+10 HP/s` base repair, and server-side disconnect return-to-base landing autopilot.
@@ -19,7 +20,12 @@
 ## Current Project State
 - **Milestones 1–8 Complete & Verified Live:**
   - **M8 (Accounts, Persistent World & Cloudflare Hosting):** Secure email/password auth + Google/Gmail OAuth support, `HttpOnly` session cookies, persistent territories & jets restored on login, server-side disconnect return-to-base landing autopilot, and Cloudflare Worker + SQLite Durable Object (`wrangler.jsonc` ready for `jetzone.fun`).
-- **Tactical HUD Redesign (4 Staged Categories — In Progress):**
+- **Game Safety Update Sprint (In Progress — before HUD Category 3):**
+  - Step 1 (Server Security & Logic Hardening) — **done & verified live** (strict `JOIN`/`JET_UPDATE`/`SHOT_FIRED` validation, server-side fire rate & ammo, `Origin` checks on `/ws` & `POST /api/auth/*`, login/register rate limiting, safe Google/email account linking, expired-session cleanup, `64 KB` WS payload cap, and true-speed offline autopilot `dtSec` fix).
+  - Step 2 (Automated Vitest Safety Suite) — next.
+  - Step 3 (Split `src/main.ts` into clean UI vs. Core Engine modules) — pending.
+  - Step 4 (Final Live Verification & `v0.8-safe-baseline` Git Tag) — pending.
+- **Tactical HUD Redesign (4 Staged Categories — Paused for Safety Sprint):**
   - Category 1 (Top Command Bar) — **done & verified live** (JetZone logo + online status, scrolling compass tape, live clock/UTC, settings popover, telemetry toggle, sign-out icon).
   - Category 2 (Floating Side Panels) — **done & verified live** (Top-left Active Aircraft Card + clickable **Other Planes** fleet switcher list with parked-plane delete buttons, Top-right collapsible Leaderboard, Middle-right Live Event Card, Bottom-left interactive `270×144` zero-tile Global Minimap with `50 km` click zoom; any owned jet can land and stay indefinitely at any owned base center).
   - Category 3 (Bottom Action Dock & Status Footer) — next.
@@ -33,7 +39,7 @@
 - **Branch:** `master` synced with `https://github.com/AadityaShuklaMatrix/JetZone.git`.
 
 ## Next Steps
-- Complete & verify **Tactical HUD Redesign** categories 3 → 4 one by one, showing the current state after each category.
+- Complete **Game Safety Update Sprint** Steps 2 → 4 (Vitest safety suite, split `src/main.ts`, verify live & tag `v0.8-safe-baseline`).
+- Resume **Tactical HUD Redesign** categories 3 → 4 one by one, showing the current state after each category.
 - Implement **Polish, Juice, Audio & Retention Upgrades** (Web Audio SFX, combat juice/contrails, guest play + friend challenge links).
-- Deploy to Cloudflare with `npm run deploy` (after clearing any conflicting DNS record for `jetzone.fun`).
-- **Milestone 9 (Missiles & Active Combat Rules):** Add tracking missiles (`4` capacity, `+1/20s`, `35 HP`, `15 km`, `±15°` cone) and `30s` Active Combat timer.
+- Deploy to Cloudflare with `npm run deploy`, then start **Milestone 9** (Missiles & Active Combat Rules).

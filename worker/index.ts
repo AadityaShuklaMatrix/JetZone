@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { authenticateRequest, handleAuthRequest, type AuthEnv } from '../server/auth';
+import { authenticateRequest, handleAuthRequest, isAllowedOrigin, type AuthEnv } from '../server/auth';
 import {
   ClientSocket,
   GameWorldCore,
@@ -85,10 +85,13 @@ class SqliteWorldPersistence implements WorldPersistence {
       });
     }
 
+    const now = Date.now();
+    this.sql.exec('DELETE FROM sessions WHERE expires_at_ms <= ?', now);
     const sessions: UserSession[] = [];
     for (const row of this.sql
       .exec<{ token_hash: string; user_id: string; expires_at_ms: number }>(
-        'SELECT token_hash, user_id, expires_at_ms FROM sessions'
+        'SELECT token_hash, user_id, expires_at_ms FROM sessions WHERE expires_at_ms > ?',
+        now
       )
       .toArray()) {
       sessions.push({
@@ -292,6 +295,9 @@ export class GameWorld extends DurableObject<Env> {
       if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
         return new Response('Expected WebSocket upgrade', { status: 426 });
       }
+      if (!isAllowedOrigin(request, this.env)) {
+        return new Response('Forbidden origin', { status: 403 });
+      }
 
       const user = await authenticateRequest(request.headers.get('cookie'), this.world);
       if (!user) {
@@ -315,6 +321,8 @@ export class GameWorld extends DurableObject<Env> {
   public async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     const [userId] = this.ctx.getTags(ws);
     if (!userId) return;
+    if (typeof message !== 'string' && message.byteLength > 65_536) return;
+    if (typeof message === 'string' && message.length > 65_536) return;
     const text = typeof message === 'string' ? message : new TextDecoder().decode(message);
     this.world.handleMessage(userId, text);
     await this.syncSimulationLoop();

@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
 import { WebSocketServer, WebSocket } from 'ws';
-import { authenticateRequest, handleAuthRequest } from './auth';
+import { authenticateRequest, handleAuthRequest, isAllowedOrigin } from './auth';
 import {
   ClientSocket,
   GameWorldCore,
@@ -147,7 +147,7 @@ export function globeJetWsPlugin(): Plugin {
       const dataPath = path.resolve(process.cwd(), 'data', 'local-world.json');
       const persistence = new LocalJsonPersistence(dataPath);
       const world = new GameWorldCore(persistence);
-      const wss = new WebSocketServer({ noServer: true });
+      const wss = new WebSocketServer({ noServer: true, maxPayload: 65_536 });
 
       let simTimer: ReturnType<typeof setInterval> | null = null;
       let nextSocketSeq = 1;
@@ -211,6 +211,18 @@ export function globeJetWsPlugin(): Plugin {
       server.httpServer.on('upgrade', (req, socket, head) => {
         const url = req.url ?? '';
         if (url === '/ws' || url.startsWith('/ws?')) {
+          const host = req.headers.host || '127.0.0.1:5173';
+          const checkHeaders = new Headers();
+          if (typeof req.headers.origin === 'string') {
+            checkHeaders.set('origin', req.headers.origin);
+          }
+          const checkReq = new Request(`http://${host}${url}`, { headers: checkHeaders });
+          if (!isAllowedOrigin(checkReq, { APP_ORIGIN: process.env.APP_ORIGIN })) {
+            socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+            socket.destroy();
+            return;
+          }
+
           void authenticateRequest(req.headers.cookie ?? null, world).then((user) => {
             if (!user) {
               socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
