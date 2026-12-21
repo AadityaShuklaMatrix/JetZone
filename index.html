@@ -4,6 +4,13 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>JetZone — Milestone 8: Accounts &amp; Persistent World</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+    />
+    <link rel="stylesheet" href="https://fonts.cdnfonts.com/css/sf-pro-display" />
   </head>
   <body>
     <div id="map"></div>
@@ -137,8 +144,9 @@
       </div>
       <div class="cmd-pop-keys">
         <div><span>Steer</span><kbd>A / D</kbd></div>
+        <div><span>Speed (1k–3k)</span><kbd>W / S</kbd></div>
         <div><span>Fire Guns</span><kbd>Hold F</kbd></div>
-        <div><span>3× Boost</span><kbd>Hold Space</kbd></div>
+        <div><span>+1,000 Boost</span><kbd>Hold Space</kbd></div>
         <div><span>Land &amp; Repair</span><kbd>L</kbd></div>
       </div>
     </div>
@@ -197,15 +205,31 @@
       <button id="btn-takeoff" class="takeoff-btn hidden" title="Launch main jet from home territory (Space)">
         🛫 TAKE OFF
       </button>
+      <div id="throttle-bar" class="throttle-bar hidden" title="Adjust cruise speed (1,000 – 3,000 km/h) using W / S or the slider">
+        <span class="throttle-label">SPEED</span>
+        <button id="btn-speed-down" class="throttle-step-btn" type="button" title="Decrease speed (S / ↓)" aria-label="Decrease speed">−</button>
+        <input
+          id="throttle-slider"
+          class="throttle-slider"
+          type="range"
+          min="1000"
+          max="3000"
+          step="100"
+          value="1000"
+          aria-label="Cruise speed in km/h"
+        />
+        <button id="btn-speed-up" class="throttle-step-btn" type="button" title="Increase speed (W / ↑)" aria-label="Increase speed">+</button>
+        <span class="throttle-readout" id="throttle-readout">1,000 km/h</span>
+      </div>
       <div id="steer-row" class="steer-row hidden">
         <button id="btn-bank-left" class="steer-btn" title="Bank Left (A / ←)">◀ BANK LEFT</button>
         <button id="btn-fire" class="fire-btn" title="Fire Guns (Hold F)">🔫 FIRE (F) 40</button>
-        <button id="btn-boost" class="boost-btn ready" title="Hold Space for 3x Speed Boost (up to 15s)">⚡ HOLD BOOST (15s)</button>
+        <button id="btn-boost" class="boost-btn ready" title="Hold Space for +1,000 km/h Boost (up to 15s)">⚡ BOOST +1K (15s)</button>
         <button id="btn-land" class="land-btn" title="Autopilot land at closest owned territory to repair (L)">🛬 LAND (L)</button>
         <button id="btn-bank-right" class="steer-btn" title="Bank Right (D / →)">BANK RIGHT ▶</button>
       </div>
       <div class="hint-bar" id="hint-bar">
-        Click Jet: Switch Main • Double-Click Jet → Click Map: Lock &amp; Orbit 5km • Hold F: Fire • Hold Space: 3x Boost • L: Land &amp; Repair
+        A / D: Steer • W / S: Speed (1,000–3,000 km/h) • Hold Space: +1,000 km/h Boost (15s) • Hold F: Fire • L: Land
       </div>
     </div>
 

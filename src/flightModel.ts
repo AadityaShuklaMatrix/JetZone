@@ -20,6 +20,8 @@ export interface JetState {
   headingDeg: number;
   /** Ground speed in km/h (0 while parked) */
   speedKmh: number;
+  /** Pilot-selected cruise throttle speed in km/h (MIN_CRUISE_SPEED_KMH..MAX_CRUISE_SPEED_KMH) */
+  throttleSpeedKmh: number;
   /** Whether the jet is airborne or parked safely on an owned territory */
   flying: boolean;
   /** Territory ID the jet is currently parked on (null while airborne) */
@@ -45,8 +47,11 @@ export interface JetState {
   trail: TrailPoint[];
 }
 
-export const CRUISE_SPEED_KMH = 1000;
-export const BOOST_SPEED_KMH = CRUISE_SPEED_KMH * 3; // 3x speed (3,000 km/h)
+export const MIN_CRUISE_SPEED_KMH = 1000;
+export const MAX_CRUISE_SPEED_KMH = 3000;
+export const CRUISE_SPEED_KMH = MIN_CRUISE_SPEED_KMH;
+export const BOOST_BONUS_KMH = 1000; // +1,000 km/h on top of current throttle speed
+export const BOOST_SPEED_KMH = CRUISE_SPEED_KMH + BOOST_BONUS_KMH;
 export const COOLDOWN_SPEED_KMH = 600;
 export const BOOST_DURATION_SEC = 15;
 export const BOOST_RECHARGE_RATE = 2.5; // Recharges 2.5s of fuel per second when released early
@@ -54,6 +59,7 @@ export const BOOST_COOLDOWN_SEC = 5;
 export const DEFAULT_ORBIT_RADIUS_KM = 5;
 
 export const CRUISE_TURN_RATE_DEG_PER_SEC = 75;
+export const MAX_CRUISE_TURN_RATE_DEG_PER_SEC = 50;
 export const BOOST_TURN_RATE_DEG_PER_SEC = 42;
 export const COOLDOWN_TURN_RATE_DEG_PER_SEC = 95;
 export const DEFAULT_MAX_HP = 100;
@@ -98,6 +104,7 @@ export function createParkedJet(
     lng,
     headingDeg: wrapHeadingDeg(headingDeg),
     speedKmh: 0,
+    throttleSpeedKmh: CRUISE_SPEED_KMH,
     flying: false,
     landedTerritoryId,
     landingTargetTerritoryId: null,
@@ -120,6 +127,7 @@ export function takeOffJet(jet: JetState): void {
   jet.landingTargetTerritoryId = null;
   jet.pitStopTimerSec = null;
   jet.speedKmh = CRUISE_SPEED_KMH;
+  jet.throttleSpeedKmh = CRUISE_SPEED_KMH;
   jet.bankDeg = 0;
   jet.boostPhase = 'ready';
   jet.boostFuelSec = BOOST_DURATION_SEC;
@@ -134,6 +142,7 @@ export function landJetAtTerritory(
 ): void {
   jet.flying = false;
   jet.speedKmh = 0;
+  jet.throttleSpeedKmh = CRUISE_SPEED_KMH;
   jet.bankDeg = 0;
   jet.boostPhase = 'ready';
   jet.boostFuelSec = BOOST_DURATION_SEC;
@@ -195,6 +204,25 @@ export function setJetWaypoint(
   };
 }
 
+export function setJetThrottleSpeed(jet: JetState, speedKmh: number): void {
+  jet.throttleSpeedKmh = Math.max(
+    MIN_CRUISE_SPEED_KMH,
+    Math.min(MAX_CRUISE_SPEED_KMH, Math.round(speedKmh))
+  );
+}
+
+export function getJetTurnRate(jet: JetState): number {
+  if (jet.boostPhase === 'boosting') return BOOST_TURN_RATE_DEG_PER_SEC;
+  if (jet.boostPhase === 'cooldown') return COOLDOWN_TURN_RATE_DEG_PER_SEC;
+  const ratio =
+    (jet.throttleSpeedKmh - MIN_CRUISE_SPEED_KMH) /
+    Math.max(1, MAX_CRUISE_SPEED_KMH - MIN_CRUISE_SPEED_KMH);
+  return (
+    CRUISE_TURN_RATE_DEG_PER_SEC +
+    (MAX_CRUISE_TURN_RATE_DEG_PER_SEC - CRUISE_TURN_RATE_DEG_PER_SEC) * Math.max(0, Math.min(1, ratio))
+  );
+}
+
 export function clearJetWaypoint(jet: JetState): void {
   jet.waypoint = null;
 }
@@ -237,26 +265,21 @@ export function stepJet(
     jet.boostTimerSec = jet.boostFuelSec;
   }
 
-  // Smoothly blend speed toward active phase target
+  // Smoothly blend speed toward active phase target (throttle + 1,000 km/h while boosting)
   const targetSpeedKmh =
     jet.boostPhase === 'boosting'
-      ? BOOST_SPEED_KMH
+      ? jet.throttleSpeedKmh + BOOST_BONUS_KMH
       : jet.boostPhase === 'cooldown'
         ? COOLDOWN_SPEED_KMH
-        : CRUISE_SPEED_KMH;
+        : jet.throttleSpeedKmh;
   const speedBlend = 1 - Math.exp(-6 * dt);
   jet.speedKmh += (targetSpeedKmh - jet.speedKmh) * speedBlend;
   if (Math.abs(targetSpeedKmh - jet.speedKmh) < 1) {
     jet.speedKmh = targetSpeedKmh;
   }
 
-  // Wider turns while boosting, tighter turns while slowed in cooldown
-  const turnRate =
-    jet.boostPhase === 'boosting'
-      ? BOOST_TURN_RATE_DEG_PER_SEC
-      : jet.boostPhase === 'cooldown'
-        ? COOLDOWN_TURN_RATE_DEG_PER_SEC
-        : CRUISE_TURN_RATE_DEG_PER_SEC;
+  // Wider turns at higher speeds / while boosting, tighter turns while slowed in cooldown
+  const turnRate = getJetTurnRate(jet);
 
   // Manual steering cancels any locked waypoint or landing approach immediately
   let effectiveTurnRatio = turnAxis as number;

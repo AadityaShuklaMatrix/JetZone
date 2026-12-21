@@ -7,6 +7,8 @@ export type TurnAxis = -1 | 0 | 1;
 export class FlightInput {
   private keyLeft = false;
   private keyRight = false;
+  private keySpeedUp = false;
+  private keySpeedDown = false;
   private keyFire = false;
   private keyBoost = false;
   private suppressSpaceUntilRelease = false;
@@ -26,6 +28,12 @@ export class FlightInput {
     const right = this.keyRight || this.btnRight;
     if (left && !right) return -1;
     if (right && !left) return 1;
+    return 0;
+  }
+
+  public getThrottleAxis(): -1 | 0 | 1 {
+    if (this.keySpeedUp && !this.keySpeedDown) return 1;
+    if (this.keySpeedDown && !this.keySpeedUp) return -1;
     return 0;
   }
 
@@ -129,6 +137,12 @@ export class FlightInput {
       this.keyLeft = true;
     } else if (key === 'd' || key === 'arrowright') {
       this.keyRight = true;
+    } else if (key === 'w' || key === 'arrowup') {
+      if (key === 'arrowup') e.preventDefault();
+      this.keySpeedUp = true;
+    } else if (key === 's' || key === 'arrowdown') {
+      if (key === 'arrowdown') e.preventDefault();
+      this.keySpeedDown = true;
     } else if (key === 'f') {
       this.keyFire = true;
     } else if (key === ' ') {
@@ -143,6 +157,10 @@ export class FlightInput {
       this.keyLeft = false;
     } else if (key === 'd' || key === 'arrowright') {
       this.keyRight = false;
+    } else if (key === 'w' || key === 'arrowup') {
+      this.keySpeedUp = false;
+    } else if (key === 's' || key === 'arrowdown') {
+      this.keySpeedDown = false;
     } else if (key === 'f') {
       this.keyFire = false;
     } else if (key === ' ') {
@@ -154,6 +172,8 @@ export class FlightInput {
   private onBlur = (): void => {
     this.keyLeft = false;
     this.keyRight = false;
+    this.keySpeedUp = false;
+    this.keySpeedDown = false;
     this.keyFire = false;
     this.keyBoost = false;
     this.suppressSpaceUntilRelease = false;

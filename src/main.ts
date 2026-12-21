@@ -1,15 +1,18 @@
 import './style.css';
 import { TerrainMapController } from './mapController';
 import {
+  BOOST_BONUS_KMH,
   BOOST_DURATION_SEC,
-  BOOST_TURN_RATE_DEG_PER_SEC,
   cancelJetLanding,
-  COOLDOWN_TURN_RATE_DEG_PER_SEC,
   createParkedJet,
-  CRUISE_TURN_RATE_DEG_PER_SEC,
+  CRUISE_SPEED_KMH,
+  getJetTurnRate,
   JetState,
   landJetAtTerritory,
+  MAX_CRUISE_SPEED_KMH,
+  MIN_CRUISE_SPEED_KMH,
   setJetLandingTarget,
+  setJetThrottleSpeed,
   setJetWaypoint,
   shortestAngleDeltaDeg,
   stepJet,
@@ -43,6 +46,7 @@ interface LocalJet {
   lastSentFlying: boolean;
   lastSentBoostPhase: string;
   lastSentWaypointKey: string;
+  lastSentThrottleKmh: number;
 }
 
 interface RemoteJet {
@@ -117,6 +121,11 @@ const btnZoomIn = document.getElementById('btn-zoom-in')!;
 const btnZoomOut = document.getElementById('btn-zoom-out')!;
 
 const btnTakeoff = document.getElementById('btn-takeoff') as HTMLButtonElement;
+const throttleBar = document.getElementById('throttle-bar')!;
+const btnSpeedDown = document.getElementById('btn-speed-down') as HTMLButtonElement;
+const throttleSlider = document.getElementById('throttle-slider') as HTMLInputElement;
+const btnSpeedUp = document.getElementById('btn-speed-up') as HTMLButtonElement;
+const throttleReadout = document.getElementById('throttle-readout')!;
 const steerRow = document.getElementById('steer-row')!;
 const btnBankLeft = document.getElementById('btn-bank-left')!;
 const btnFire = document.getElementById('btn-fire') as HTMLButtonElement;
@@ -360,6 +369,14 @@ function hydrateLocalJetFromNet(net: NetJetState): LocalJet {
   const jet = createParkedJet(net.lat, net.lng, net.headingDeg, net.landedTerritoryId ?? null);
   jet.flying = net.flying;
   jet.speedKmh = net.speedKmh;
+  if (net.flying) {
+    setJetThrottleSpeed(
+      jet,
+      net.boostPhase === 'boosting' ? net.speedKmh - BOOST_BONUS_KMH : net.speedKmh
+    );
+  } else {
+    jet.throttleSpeedKmh = CRUISE_SPEED_KMH;
+  }
   jet.hp = net.hp ?? 100;
   jet.maxHp = net.maxHp ?? 100;
   jet.pitStopTimerSec = net.pitStopTimerSec ?? null;
@@ -388,6 +405,7 @@ function hydrateLocalJetFromNet(net: NetJetState): LocalJet {
     lastSentFlying: jet.flying,
     lastSentBoostPhase: jet.boostPhase,
     lastSentWaypointKey: waypointKey(jet),
+    lastSentThrottleKmh: Math.round(jet.throttleSpeedKmh),
   };
 }
 
@@ -576,6 +594,7 @@ const mp = new MultiplayerClient({
           lastSentFlying: false,
           lastSentBoostPhase: 'ready',
           lastSentWaypointKey: '',
+          lastSentThrottleKmh: CRUISE_SPEED_KMH,
         };
         ownedJets.push(newLocal);
         nextLocalJetNum = Math.max(nextLocalJetNum, ownedJets.length + 1);
@@ -712,12 +731,7 @@ function serializeLocalJet(
 }
 
 function sendLocalJetSnapshot(local: LocalJet, turnAxis: -1 | 0 | 1): void {
-  const rate =
-    local.jet.boostPhase === 'boosting'
-      ? BOOST_TURN_RATE_DEG_PER_SEC
-      : local.jet.boostPhase === 'cooldown'
-        ? COOLDOWN_TURN_RATE_DEG_PER_SEC
-        : CRUISE_TURN_RATE_DEG_PER_SEC;
+  const rate = getJetTurnRate(local.jet);
   const turnRate = local.jet.flying ? turnAxis * rate : 0;
   mp.sendJetUpdate(serializeLocalJet(local, turnRate));
   local.lastSentMs = performance.now();
@@ -725,6 +739,7 @@ function sendLocalJetSnapshot(local: LocalJet, turnAxis: -1 | 0 | 1): void {
   local.lastSentFlying = local.jet.flying;
   local.lastSentBoostPhase = local.jet.boostPhase;
   local.lastSentWaypointKey = waypointKey(local.jet);
+  local.lastSentThrottleKmh = Math.round(local.jet.throttleSpeedKmh);
 }
 
 function updateOrientationButton(): void {
@@ -742,6 +757,7 @@ function updateFlightControlsUI(): void {
   const main = getMainLocalJet();
   if (!main) {
     btnTakeoff.classList.add('hidden');
+    throttleBar.classList.add('hidden');
     steerRow.classList.add('hidden');
     btnAddWingman.classList.add('hidden');
     return;
@@ -753,9 +769,12 @@ function updateFlightControlsUI(): void {
 
   if (main.jet.flying) {
     btnTakeoff.classList.add('hidden');
+    throttleBar.classList.remove('hidden');
     steerRow.classList.remove('hidden');
+    updateThrottleUI(main);
   } else {
     btnTakeoff.classList.remove('hidden');
+    throttleBar.classList.add('hidden');
     steerRow.classList.add('hidden');
   }
 }
@@ -835,6 +854,7 @@ function createOwnedJetAt(
     lastSentFlying: false,
     lastSentBoostPhase: 'ready',
     lastSentWaypointKey: '',
+    lastSentThrottleKmh: CRUISE_SPEED_KMH,
   };
   ownedJets.push(local);
   return local;
@@ -1003,10 +1023,32 @@ function updateFireButton(main: LocalJet): void {
   }
 }
 
+function updateThrottleUI(main: LocalJet): void {
+  if (!main.jet.flying) return;
+  const targetRounded = Math.round(main.jet.throttleSpeedKmh / 100) * 100;
+  if (document.activeElement !== throttleSlider) {
+    throttleSlider.value = String(
+      Math.max(MIN_CRUISE_SPEED_KMH, Math.min(MAX_CRUISE_SPEED_KMH, targetRounded))
+    );
+  }
+  const actualKmh = Math.round(main.jet.speedKmh);
+  const formatted = actualKmh.toLocaleString('en-US');
+  if (main.jet.boostPhase === 'boosting') {
+    throttleReadout.textContent = `${formatted} km/h ⚡`;
+    throttleReadout.className = 'throttle-readout boosting';
+  } else if (main.jet.boostPhase === 'cooldown') {
+    throttleReadout.textContent = `${formatted} km/h`;
+    throttleReadout.className = 'throttle-readout cooldown';
+  } else {
+    throttleReadout.textContent = `${Math.round(main.jet.throttleSpeedKmh).toLocaleString('en-US')} km/h`;
+    throttleReadout.className = 'throttle-readout';
+  }
+}
+
 function updateBoostButton(main: LocalJet): void {
   if (!main.jet.flying) return;
   if (main.jet.boostPhase === 'boosting') {
-    btnBoost.textContent = `⚡ BOOST ${main.jet.boostFuelSec.toFixed(1)}s`;
+    btnBoost.textContent = `⚡ +1K BOOST ${main.jet.boostFuelSec.toFixed(1)}s`;
     btnBoost.className = 'boost-btn boosting';
     btnBoost.disabled = false;
   } else if (main.jet.boostPhase === 'cooldown') {
@@ -1017,8 +1059,8 @@ function updateBoostButton(main: LocalJet): void {
     const fuelSec = main.jet.boostFuelSec;
     btnBoost.textContent =
       fuelSec < BOOST_DURATION_SEC - 0.1
-        ? `⚡ HOLD BOOST (${fuelSec.toFixed(1)}s)`
-        : '⚡ HOLD BOOST (15s)';
+        ? `⚡ BOOST +1K (${fuelSec.toFixed(1)}s)`
+        : '⚡ BOOST +1K (15s)';
     btnBoost.className = 'boost-btn ready';
     btnBoost.disabled = false;
   }
@@ -1066,6 +1108,33 @@ btnTakeoff.addEventListener('click', () => {
 btnLand.addEventListener('click', () => {
   handleLandMainJet();
   btnLand.blur();
+});
+
+throttleSlider.addEventListener('input', () => {
+  const main = getMainLocalJet();
+  if (!main || !main.jet.flying) return;
+  setJetThrottleSpeed(main.jet, Number(throttleSlider.value));
+  updateThrottleUI(main);
+});
+
+throttleSlider.addEventListener('change', () => {
+  throttleSlider.blur();
+});
+
+btnSpeedDown.addEventListener('click', () => {
+  const main = getMainLocalJet();
+  if (!main || !main.jet.flying) return;
+  setJetThrottleSpeed(main.jet, main.jet.throttleSpeedKmh - 200);
+  updateThrottleUI(main);
+  btnSpeedDown.blur();
+});
+
+btnSpeedUp.addEventListener('click', () => {
+  const main = getMainLocalJet();
+  if (!main || !main.jet.flying) return;
+  setJetThrottleSpeed(main.jet, main.jet.throttleSpeedKmh + 200);
+  updateThrottleUI(main);
+  btnSpeedUp.blur();
 });
 
 btnAddWingman.addEventListener('click', () => {
@@ -1323,8 +1392,9 @@ function frame(nowMs: number): void {
     }
   }
 
-  // 1. Step all local owned jets (main responds to manual steer, fire, and hold-to-boost)
+  // 1. Step all local owned jets (main responds to manual steer, throttle, fire, and hold-to-boost)
   const turnAxis = flightInput.getTurnAxis();
+  const throttleAxis = flightInput.getThrottleAxis();
   const firing = flightInput.isFiring();
   const boosting = flightInput.isBoosting();
   const allBullets: Bullet[] = [];
@@ -1333,6 +1403,9 @@ function frame(nowMs: number): void {
     local.hitFlashSec = Math.max(0, local.hitFlashSec - dt);
     const isMain = local.id === mainJetId;
     const localTurn: -1 | 0 | 1 = isMain ? turnAxis : 0;
+    if (isMain && local.jet.flying && throttleAxis !== 0) {
+      setJetThrottleSpeed(local.jet, local.jet.throttleSpeedKmh + throttleAxis * 1200 * dt);
+    }
     stepJet(local.jet, localTurn, dt, isMain && boosting);
 
     // Check landing arrival for jets on landing approach
@@ -1404,7 +1477,8 @@ function frame(nowMs: number): void {
       localTurn !== local.lastSentTurnAxis ||
       local.jet.flying !== local.lastSentFlying ||
       local.jet.boostPhase !== local.lastSentBoostPhase ||
-      wpKey !== local.lastSentWaypointKey;
+      wpKey !== local.lastSentWaypointKey ||
+      Math.abs(Math.round(local.jet.throttleSpeedKmh) - local.lastSentThrottleKmh) >= 50;
     const heartbeatDue = local.jet.flying && nowMs - local.lastSentMs >= 200;
 
     if (stateChanged || heartbeatDue) {
@@ -1509,6 +1583,7 @@ function frame(nowMs: number): void {
         : `${main.gun.ammo}/${main.gun.maxAmmo}`;
     compassArrow.style.transform = `rotate(${-cameraBearingDeg}deg)`;
     updateCompassTape(jet.headingDeg);
+    updateThrottleUI(main);
     updateFireButton(main);
     updateBoostButton(main);
     updateLandButton(main);

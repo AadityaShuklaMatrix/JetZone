@@ -2,7 +2,7 @@ import { bearingAndDistanceKm, CRUISE_SPEED_KMH, JetState } from './flightModel'
 import type { Bullet } from './weapons';
 
 const CANVAS_FONT_FAMILY =
-  "'SF Pro Text', 'SF Pro Display', 'SF Pro', -apple-system, BlinkMacSystemFont, sans-serif";
+  "'SF Pro Display', 'SF Pro Text', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif";
 
 export interface ScreenPoint {
   x: number;

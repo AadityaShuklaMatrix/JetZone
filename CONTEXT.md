@@ -13,7 +13,7 @@
 - `worker/index.ts` & `wrangler.jsonc` — Cloudflare Worker + SQLite-backed `GameWorld` Durable Object serving `dist/` via Workers Static Assets, `/ws` via `WebSocketPair` (hibernating when idle), configured for `jetzone.fun`.
 - `src/netProtocol.ts` & `src/multiplayerClient.ts` — Shared message types and authenticated WebSocket client.
 - `src/territoryRegion.ts` — Radial ray-snap algorithm carving natural ~24–26 km² (max 30.5 km²) territory polygons.
-- `src/flightModel.ts`, `src/flightInput.ts`, `src/weapons.ts` — Pure jet flight physics (Hold-to-Boost, waypoint + 5 km orbit, landing autopilot, 10-min pit-stop timer) and tangent guns.
+- `src/flightModel.ts`, `src/flightInput.ts`, `src/weapons.ts` — Pure jet flight physics (1,000–3,000 km/h throttle control, +1,000 km/h 15s Hold-to-Boost, waypoint + 5 km orbit, landing autopilot, 10-min pit-stop timer) and tangent guns.
 - `src/flightCanvas.ts`, `src/mapController.ts`, `src/main.ts`, `index.html`, `src/style.css` — 60 FPS HiDPI canvas overlay, fast vector map, Sign-In / Create Account modal, HUD telemetry, and fleet click controls.
 
 ## Current Project State
