@@ -19,6 +19,8 @@ export interface MultiplayerCallbacks {
   onTerritoryCaptured: (capture: NetTerritoryCapturedEvent) => void;
   onJetDeleted: (jetId: string, ownerId: string) => void;
   onPlayerLeft: (playerId: string, onlineCount: number) => void;
+  onPingUpdate?: (rttMs: number | null) => void;
+  onChatMessage?: (senderCallsign: string, text: string) => void;
   onStatusChange?: (connected: boolean) => void;
   onSessionReplaced?: () => void;
 }
@@ -27,6 +29,7 @@ export class MultiplayerClient {
   private ws: WebSocket | null = null;
   private callbacks: MultiplayerCallbacks;
   private reconnectTimer: number | null = null;
+  private pingInterval: number | null = null;
   private shouldReconnect = false;
   private connected = false;
   private replacedByOtherTab = false;
@@ -68,6 +71,7 @@ export class MultiplayerClient {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    this.stopPingLoop();
     if (this.ws) {
       const sock = this.ws;
       this.ws = null;
@@ -75,7 +79,26 @@ export class MultiplayerClient {
     }
     this.connected = false;
     this.playerId = '';
+    this.callbacks.onPingUpdate?.(null);
     this.callbacks.onStatusChange?.(false);
+  }
+
+  private startPingLoop(): void {
+    this.stopPingLoop();
+    const sendPing = () => {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.send({ type: 'PING', clientTimeMs: Date.now() });
+      }
+    };
+    sendPing();
+    this.pingInterval = window.setInterval(sendPing, 5000);
+  }
+
+  private stopPingLoop(): void {
+    if (this.pingInterval !== null) {
+      clearInterval(this.pingInterval);
+      this.pingInterval = null;
+    }
   }
 
   private openSocket(): void {
@@ -91,6 +114,7 @@ export class MultiplayerClient {
       this.connected = true;
       this.replacedByOtherTab = false;
       this.callbacks.onStatusChange?.(true);
+      this.startPingLoop();
       if (this.pendingJoinPayload) {
         const queued = this.pendingJoinPayload;
         this.pendingJoinPayload = null;
@@ -136,6 +160,14 @@ export class MultiplayerClient {
         case 'PLAYER_LEFT':
           this.callbacks.onPlayerLeft(msg.playerId, msg.onlineCount);
           break;
+        case 'PONG': {
+          const rtt = Math.max(1, Math.min(9999, Math.round(Date.now() - msg.clientTimeMs)));
+          this.callbacks.onPingUpdate?.(rtt);
+          break;
+        }
+        case 'CHAT_MESSAGE':
+          this.callbacks.onChatMessage?.(msg.senderCallsign, msg.text);
+          break;
       }
     });
 
@@ -143,6 +175,8 @@ export class MultiplayerClient {
       if (this.ws !== ws) return;
       this.ws = null;
       this.connected = false;
+      this.stopPingLoop();
+      this.callbacks.onPingUpdate?.(null);
       if (event.code === 4000) {
         // Another tab for this same account took over the live connection.
         // Do NOT auto-reconnect in a loop; wait until the user chooses to resume here.
@@ -198,6 +232,12 @@ export class MultiplayerClient {
 
   public sendDeleteJet(jetId: string): void {
     this.send({ type: 'DELETE_JET', jetId });
+  }
+
+  public sendChat(text: string): void {
+    const clean = text.trim().slice(0, 120);
+    if (!clean) return;
+    this.send({ type: 'CHAT', text: clean });
   }
 
   public destroy(): void {

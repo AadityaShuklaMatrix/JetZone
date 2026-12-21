@@ -113,6 +113,14 @@ export type ClientMessage =
   | {
       type: 'DELETE_JET';
       jetId: string;
+    }
+  | {
+      type: 'PING';
+      clientTimeMs: number;
+    }
+  | {
+      type: 'CHAT';
+      text: string;
     };
 
 export type ServerMessage =
@@ -165,4 +173,16 @@ export type ServerMessage =
       type: 'PLAYER_LEFT';
       playerId: string;
       onlineCount: number;
+    }
+  | {
+      type: 'PONG';
+      clientTimeMs: number;
+      serverTimeMs: number;
+    }
+  | {
+      type: 'CHAT_MESSAGE';
+      senderId: string;
+      senderCallsign: string;
+      text: string;
+      timestampMs: number;
     };

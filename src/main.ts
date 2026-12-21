@@ -222,6 +222,13 @@ const hud = new HudPanelsController({
   },
   onZoomIn: () => mapController.zoomBy(0.8),
   onZoomOut: () => mapController.zoomBy(-0.8),
+  onSendChat: (text) => {
+    if (mp.isConnected()) {
+      mp.sendChat(text);
+    } else {
+      hud.showToast('Connect to send radio chat');
+    }
+  },
 });
 
 const authModal = new AuthModalController({
@@ -659,6 +666,12 @@ const mp = new MultiplayerClient({
   onPlayerLeft: (_playerId, onlineCount) => {
     serverOnlineCount = onlineCount;
     syncOnlineBadge();
+  },
+  onPingUpdate: (rttMs) => {
+    hud.updatePing(rttMs);
+  },
+  onChatMessage: (senderCallsign, text) => {
+    hud.pushChatMessage(senderCallsign, text);
   },
   onStatusChange: () => {
     syncOnlineBadge();
@@ -1143,6 +1156,10 @@ window.addEventListener('keydown', (e) => {
   } else if (key === 'v' && !e.repeat) {
     mapController.toggleMode();
     hud.updateOrientationButton(mapController.getMode());
+  } else if (key === 'enter' && !e.repeat && currentUser && spawnModal.classList.contains('hidden')) {
+    e.preventDefault();
+    e.stopPropagation();
+    hud.focusChatInput();
   } else if (key === '+' || key === '=') {
     mapController.zoomBy(0.5);
   } else if (key === '-') {

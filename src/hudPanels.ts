@@ -35,6 +35,7 @@ export interface HudCallbacks {
   onThrottleStep: (deltaKmh: number) => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
+  onSendChat?: (text: string) => void;
 }
 
 export interface FlightHoldButtons {
@@ -183,9 +184,22 @@ export class HudPanelsController {
   private readonly steerRow: HTMLElement;
   private readonly btnBankLeft: HTMLElement;
   private readonly btnFire: HTMLButtonElement;
+  private readonly fireTitle: HTMLElement;
+  private readonly fireSub: HTMLElement;
   private readonly btnBoost: HTMLButtonElement;
+  private readonly boostTitle: HTMLElement;
+  private readonly boostSub: HTMLElement;
   private readonly btnLand: HTMLButtonElement;
+  private readonly landTitle: HTMLElement;
+  private readonly landSub: HTMLElement;
   private readonly btnBankRight: HTMLElement;
+  private readonly footerPingDot: HTMLElement;
+  private readonly footerPing: HTMLElement;
+  private readonly footerPlayers: HTMLElement;
+  private readonly footerServer: HTMLElement;
+  private readonly quickChatForm: HTMLFormElement;
+  private readonly quickChatInput: HTMLInputElement;
+  private readonly commsFeed: HTMLElement;
 
   private combatToastTimer: number | null = null;
   private lastLeaderboardUpdateMs = 0;
@@ -253,9 +267,26 @@ export class HudPanelsController {
     this.steerRow = document.getElementById('steer-row')!;
     this.btnBankLeft = document.getElementById('btn-bank-left')!;
     this.btnFire = document.getElementById('btn-fire') as HTMLButtonElement;
+    this.fireTitle = document.getElementById('fire-title')!;
+    this.fireSub = document.getElementById('fire-sub')!;
     this.btnBoost = document.getElementById('btn-boost') as HTMLButtonElement;
+    this.boostTitle = document.getElementById('boost-title')!;
+    this.boostSub = document.getElementById('boost-sub')!;
     this.btnLand = document.getElementById('btn-land') as HTMLButtonElement;
+    this.landTitle = document.getElementById('land-title')!;
+    this.landSub = document.getElementById('land-sub')!;
     this.btnBankRight = document.getElementById('btn-bank-right')!;
+    this.footerPingDot = document.getElementById('footer-ping-dot')!;
+    this.footerPing = document.getElementById('footer-ping')!;
+    this.footerPlayers = document.getElementById('footer-players')!;
+    this.footerServer = document.getElementById('footer-server')!;
+    this.quickChatForm = document.getElementById('quick-chat-form') as HTMLFormElement;
+    this.quickChatInput = document.getElementById('quick-chat-input') as HTMLInputElement;
+    this.commsFeed = document.getElementById('comms-feed')!;
+
+    const host = window.location.hostname;
+    this.footerServer.textContent =
+      host === 'localhost' || host === '127.0.0.1' ? 'LOCAL' : 'EDGE-1';
 
     this.initCompassTape();
     this.updateCompassTape(0);
@@ -410,6 +441,22 @@ export class HudPanelsController {
       this.btnCmdSettings.classList.remove('active');
     });
 
+    this.quickChatForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const text = this.quickChatInput.value.trim();
+      if (text) {
+        this.callbacks.onSendChat?.(text);
+        this.quickChatInput.value = '';
+      }
+      this.quickChatInput.blur();
+    });
+
+    this.quickChatInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        this.quickChatInput.blur();
+      }
+    });
+
     document.addEventListener('click', (e) => {
       if (this.cmdSettingsPopover.classList.contains('hidden')) return;
       const target = e.target as Node | null;
@@ -486,6 +533,7 @@ export class HudPanelsController {
     this.hudOnline.classList.remove('live');
     if (!opts.signedIn) {
       this.hudOnline.textContent = 'SIGN IN';
+      this.footerPlayers.textContent = '0';
       return;
     }
     if (opts.replacedByOtherTab) {
@@ -503,6 +551,52 @@ export class HudPanelsController {
     this.hudOnline.textContent = `ONLINE • ${totalOnline} ${unit}`;
     this.hudOnline.classList.add('live');
     this.hudOnlineDot.classList.add('live');
+    this.footerPlayers.textContent = String(totalOnline);
+  }
+
+  updatePing(rttMs: number | null): void {
+    this.footerPingDot.classList.remove('good', 'warn', 'bad');
+    if (rttMs === null) {
+      this.footerPing.textContent = '--';
+      return;
+    }
+    this.footerPing.textContent = `${rttMs}ms`;
+    if (rttMs <= 80) {
+      this.footerPingDot.classList.add('good');
+    } else if (rttMs <= 180) {
+      this.footerPingDot.classList.add('warn');
+    } else {
+      this.footerPingDot.classList.add('bad');
+    }
+  }
+
+  focusChatInput(): void {
+    // Defer focus past the current keydown/keypress tick so the opening Enter key
+    // cannot immediately submit the empty form and blur the input.
+    window.setTimeout(() => {
+      this.quickChatInput.focus();
+    }, 0);
+  }
+
+  pushChatMessage(callsign: string, text: string): void {
+    const row = document.createElement('div');
+    row.className = 'comms-line';
+    const sender = document.createElement('strong');
+    sender.textContent = callsign;
+    const sep = document.createTextNode(': ');
+    const body = document.createElement('span');
+    body.textContent = text;
+    row.append(sender, sep, body);
+    this.commsFeed.appendChild(row);
+
+    while (this.commsFeed.childElementCount > 4) {
+      this.commsFeed.firstElementChild?.remove();
+    }
+
+    window.setTimeout(() => {
+      row.classList.add('fading');
+      window.setTimeout(() => row.remove(), 400);
+    }, 8000);
   }
 
   updateCenterButton(following: boolean): void {
@@ -663,10 +757,12 @@ export class HudPanelsController {
   private updateLandButton(main: HudJetView): void {
     if (!main.jet.flying) return;
     if (main.jet.landingTargetTerritoryId) {
-      this.btnLand.textContent = '🛬 LANDING…';
+      this.landTitle.textContent = 'LANDING…';
+      this.landSub.textContent = 'CLICK TO CANCEL';
       this.btnLand.classList.add('landing');
     } else {
-      this.btnLand.textContent = '🛬 LAND (L)';
+      this.landTitle.textContent = 'LAND (L)';
+      this.landSub.textContent = 'AUTO REPAIR';
       this.btnLand.classList.remove('landing');
     }
   }
@@ -674,10 +770,12 @@ export class HudPanelsController {
   private updateFireButton(main: HudJetView): void {
     if (!main.jet.flying) return;
     if (main.gun.ammo === 0) {
-      this.btnFire.textContent = `⏳ REFILL ${Math.ceil(main.gun.refillTimerSec)}s`;
+      this.fireTitle.textContent = 'REFILLING';
+      this.fireSub.textContent = `${Math.ceil(main.gun.refillTimerSec)}s`;
       this.btnFire.classList.add('empty');
     } else {
-      this.btnFire.textContent = `🔫 FIRE (F) ${main.gun.ammo}`;
+      this.fireTitle.textContent = 'FIRE (F)';
+      this.fireSub.textContent = `× ${main.gun.ammo}`;
       this.btnFire.classList.remove('empty');
     }
   }
@@ -685,20 +783,21 @@ export class HudPanelsController {
   private updateBoostButton(main: HudJetView): void {
     if (!main.jet.flying) return;
     if (main.jet.boostPhase === 'boosting') {
-      this.btnBoost.textContent = `⚡ +1K BOOST ${main.jet.boostFuelSec.toFixed(1)}s`;
-      this.btnBoost.className = 'boost-btn boosting';
+      this.boostTitle.textContent = 'BOOSTING';
+      this.boostSub.textContent = `${main.jet.boostFuelSec.toFixed(1)}s • +1K`;
+      this.btnBoost.className = 'dock-hex-btn dock-boost boosting';
       this.btnBoost.disabled = false;
     } else if (main.jet.boostPhase === 'cooldown') {
-      this.btnBoost.textContent = `⏳ COOLING ${main.jet.boostTimerSec.toFixed(1)}s`;
-      this.btnBoost.className = 'boost-btn cooldown';
+      this.boostTitle.textContent = 'COOLING';
+      this.boostSub.textContent = `${main.jet.boostTimerSec.toFixed(1)}s`;
+      this.btnBoost.className = 'dock-hex-btn dock-boost cooldown';
       this.btnBoost.disabled = true;
     } else {
       const fuelSec = main.jet.boostFuelSec;
-      this.btnBoost.textContent =
-        fuelSec < BOOST_DURATION_SEC - 0.1
-          ? `⚡ BOOST +1K (${fuelSec.toFixed(1)}s)`
-          : '⚡ BOOST +1K (15s)';
-      this.btnBoost.className = 'boost-btn ready';
+      this.boostTitle.textContent = 'BOOST (SPACE)';
+      this.boostSub.textContent =
+        fuelSec < BOOST_DURATION_SEC - 0.1 ? `${fuelSec.toFixed(1)}s • +1K` : '15.0s • +1K';
+      this.btnBoost.className = 'dock-hex-btn dock-boost ready';
       this.btnBoost.disabled = false;
     }
   }

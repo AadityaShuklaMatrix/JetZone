@@ -878,4 +878,52 @@ describe('GameWorldCore — exhaustive security, anti-cheat, combat, and offline
       expect(bravoClient.messages.filter((m) => m.type === 'JET_STATE')).toHaveLength(100);
     });
   });
+
+  describe('Category 3 HUD Protocol: PING/PONG and rate-limited CHAT', () => {
+    it('replies to PING with PONG strictly to the sender and ignores malformed timestamps', () => {
+      alphaClient.messages.length = 0;
+      bravoClient.messages.length = 0;
+
+      world.handleMessage(alpha.id, JSON.stringify({ type: 'PING', clientTimeMs: 123456789 }));
+      expect(alphaClient.messages).toHaveLength(1);
+      expect(alphaClient.messages[0]).toMatchObject({ type: 'PONG', clientTimeMs: 123456789 });
+      expect(bravoClient.messages).toHaveLength(0);
+
+      // Malformed PING is silently ignored
+      alphaClient.messages.length = 0;
+      world.handleMessage(alpha.id, JSON.stringify({ type: 'PING', clientTimeMs: 'not-a-number' }));
+      expect(alphaClient.messages).toHaveLength(0);
+    });
+
+    it('sanitizes, truncates to 120 chars, and rate-limits CHAT messages to 1 per second', () => {
+      alphaClient.messages.length = 0;
+      bravoClient.messages.length = 0;
+
+      const longText = '  Hello\x07\x1b ' + 'A'.repeat(200);
+      world.handleMessage(alpha.id, JSON.stringify({ type: 'CHAT', text: longText }));
+
+      const chatA = alphaClient.messages.filter((m) => m.type === 'CHAT_MESSAGE');
+      const chatB = bravoClient.messages.filter((m) => m.type === 'CHAT_MESSAGE');
+      expect(chatA).toHaveLength(1);
+      expect(chatB).toHaveLength(1);
+      if (chatB[0].type === 'CHAT_MESSAGE') {
+        expect(chatB[0].senderCallsign).toBe('ALPHA');
+        expect(chatB[0].text.length).toBe(120);
+        expect(chatB[0].text.startsWith('Hello ')).toBe(true);
+        expect(/[\x00-\x1f\x7f]/.test(chatB[0].text)).toBe(false);
+      }
+
+      // Immediate second chat within 1000ms must be dropped
+      world.handleMessage(alpha.id, JSON.stringify({ type: 'CHAT', text: 'spam!' }));
+      expect(bravoClient.messages.filter((m) => m.type === 'CHAT_MESSAGE')).toHaveLength(1);
+
+      // After 1000ms cooldown, next chat succeeds; empty/whitespace-only chat is ignored
+      vi.advanceTimersByTime(1050);
+      world.handleMessage(alpha.id, JSON.stringify({ type: 'CHAT', text: '   \n\t  ' }));
+      expect(bravoClient.messages.filter((m) => m.type === 'CHAT_MESSAGE')).toHaveLength(1);
+
+      world.handleMessage(alpha.id, JSON.stringify({ type: 'CHAT', text: 'Roger that' }));
+      expect(bravoClient.messages.filter((m) => m.type === 'CHAT_MESSAGE')).toHaveLength(2);
+    });
+  });
 });

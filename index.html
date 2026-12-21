@@ -273,9 +273,18 @@
     </div>
 
     <div class="hud-bottom-center">
-      <button id="btn-takeoff" class="takeoff-btn hidden" title="Launch main jet from home territory (Space)">
-        🛫 TAKE OFF
+      <button id="btn-takeoff" class="dock-hex-btn dock-takeoff hidden" type="button" title="Launch main jet from home territory (Space)">
+        <span class="dock-hex-inner">
+          <svg class="dock-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 2.5L14.2 9.8L21.5 14.8L21 16.8L13.8 14.4L13.2 20L16.6 22L16.2 23.4L12 22.1L7.8 23.4L7.4 22L10.8 20L10.2 14.4L3 16.8L2.5 14.8L9.8 9.8L12 2.5Z" fill="currentColor" />
+          </svg>
+          <span class="dock-text">
+            <span class="dock-label">TAKE OFF (SPACE)</span>
+            <span class="dock-sub">LAUNCH FROM BASE</span>
+          </span>
+        </span>
       </button>
+
       <div id="throttle-bar" class="throttle-bar hidden" title="Adjust cruise speed (1,000 – 3,000 km/h) using W / S or the slider">
         <span class="throttle-label">SPEED</span>
         <button id="btn-speed-down" class="throttle-step-btn" type="button" title="Decrease speed (S / ↓)" aria-label="Decrease speed">−</button>
@@ -292,17 +301,102 @@
         <button id="btn-speed-up" class="throttle-step-btn" type="button" title="Increase speed (W / ↑)" aria-label="Increase speed">+</button>
         <span class="throttle-readout" id="throttle-readout">1,000 km/h</span>
       </div>
+
       <div id="steer-row" class="steer-row hidden">
-        <button id="btn-bank-left" class="steer-btn" title="Bank Left (A / ←)">◀ BANK LEFT</button>
-        <button id="btn-fire" class="fire-btn" title="Fire Guns (Hold F)">🔫 FIRE (F) 40</button>
-        <button id="btn-boost" class="boost-btn ready" title="Hold Space for +1,000 km/h Boost (up to 15s)">⚡ BOOST +1K (15s)</button>
-        <button id="btn-land" class="land-btn" title="Autopilot land at closest owned territory to repair (L)">🛬 LAND (L)</button>
-        <button id="btn-bank-right" class="steer-btn" title="Bank Right (D / →)">BANK RIGHT ▶</button>
-      </div>
-      <div class="hint-bar" id="hint-bar">
-        A / D: Steer • W / S: Speed (1,000–3,000 km/h) • Hold Space: +1,000 km/h Boost (15s) • Hold F: Fire • L: Land
+        <button id="btn-bank-left" class="dock-bank-btn" type="button" title="Bank Left (A / ←)" aria-label="Bank Left">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M12.5 4.5L7 10L12.5 15.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+
+        <button id="btn-fire" class="dock-hex-btn dock-fire" type="button" title="Fire Guns (Hold F)">
+          <span class="dock-hex-inner">
+            <svg class="dock-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M19.5 4.5C15.8 4.7 12.6 6.2 10.2 8.6L6.6 9.3L4.5 11.4L7.7 12.9L11.1 16.3L12.6 19.5L14.7 17.4L15.4 13.8C17.8 11.4 19.3 8.2 19.5 4.5Z" fill="currentColor" />
+              <path d="M5.5 18.5L8.2 15.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </svg>
+            <span class="dock-text">
+              <span class="dock-label" id="fire-title">FIRE (F)</span>
+              <span class="dock-sub" id="fire-sub">× 40</span>
+            </span>
+          </span>
+        </button>
+
+        <button id="btn-boost" class="dock-hex-btn dock-boost ready" type="button" title="Hold Space for +1,000 km/h Boost (up to 15s)">
+          <span class="dock-hex-inner">
+            <svg class="dock-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M13.5 2.5L5.5 13H11.5L10.5 21.5L18.5 11H12.5L13.5 2.5Z" fill="currentColor" />
+            </svg>
+            <span class="dock-text">
+              <span class="dock-label" id="boost-title">BOOST (SPACE)</span>
+              <span class="dock-sub" id="boost-sub">15.0s • +1K</span>
+            </span>
+          </span>
+        </button>
+
+        <button id="btn-land" class="dock-hex-btn dock-land" type="button" title="Autopilot land at closest owned territory to repair (L)">
+          <span class="dock-hex-inner">
+            <svg class="dock-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M12 4V14.5M12 14.5L7.8 10.3M12 14.5L16.2 10.3M5 18.5H19" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span class="dock-text">
+              <span class="dock-label" id="land-title">LAND (L)</span>
+              <span class="dock-sub" id="land-sub">AUTO REPAIR</span>
+            </span>
+          </span>
+        </button>
+
+        <button id="btn-bank-right" class="dock-bank-btn" type="button" title="Bank Right (D / →)" aria-label="Bank Right">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M7.5 4.5L13 10L7.5 15.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
       </div>
     </div>
+
+    <div id="comms-feed" class="comms-feed" aria-live="polite"></div>
+
+    <footer class="status-footer" id="status-footer">
+      <div class="footer-left">
+        <div class="footer-stat" title="Live WebSocket round-trip latency">
+          <span class="footer-ping-dot" id="footer-ping-dot"></span>
+          <span>Ping: <strong id="footer-ping">--</strong></span>
+        </div>
+        <div class="footer-stat" title="Connected pilots in this airspace">
+          <svg class="footer-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <circle cx="7.5" cy="7" r="2.7" stroke="currentColor" stroke-width="1.5" />
+            <path d="M2.8 15.2c.5-2.3 2.4-3.7 4.7-3.7s4.2 1.4 4.7 3.7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            <circle cx="13.5" cy="7.6" r="2.1" stroke="currentColor" stroke-width="1.4" />
+            <path d="M13.5 11.8c1.7.1 3.1 1.2 3.6 3.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+          </svg>
+          <span>Players: <strong id="footer-players">0</strong></span>
+        </div>
+        <div class="footer-stat" title="Active JetZone game server">
+          <svg class="footer-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <rect x="3" y="3.5" width="14" height="4.5" rx="1.2" stroke="currentColor" stroke-width="1.4" />
+            <rect x="3" y="11" width="14" height="4.5" rx="1.2" stroke="currentColor" stroke-width="1.4" />
+            <circle cx="6" cy="5.75" r="0.8" fill="currentColor" />
+            <circle cx="6" cy="13.25" r="0.8" fill="currentColor" />
+          </svg>
+          <span>Server: <strong id="footer-server">LOCAL</strong></span>
+        </div>
+      </div>
+
+      <form id="quick-chat-form" class="footer-chat" autocomplete="off">
+        <svg class="footer-chat-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path d="M3.5 4.5h13a1.5 1.5 0 0 1 1.5 1.5v7.5a1.5 1.5 0 0 1-1.5 1.5H8.5L4.5 17.5V15H3.5A1.5 1.5 0 0 1 2 13.5V6a1.5 1.5 0 0 1 1.5-1.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+          <path d="M6.5 9.5h7M6.5 12h4.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+        </svg>
+        <input
+          id="quick-chat-input"
+          class="footer-chat-input"
+          type="text"
+          maxlength="120"
+          placeholder="Press Enter to chat..."
+          aria-label="Quick radio chat"
+        />
+      </form>
+    </footer>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

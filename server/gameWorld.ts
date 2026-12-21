@@ -243,6 +243,7 @@ export class GameWorldCore {
   private readonly jets = new Map<string, NetJetState>();
   private readonly connected = new Map<string, ClientSocket>();
   private readonly socketRateLimits = new Map<string, SocketRateLimitState>();
+  private readonly lastChatAtMs = new Map<string, number>();
   private readonly activeBullets: ServerBullet[] = [];
   private readonly jetAmmo = new Map<string, ServerJetAmmo>();
 
@@ -501,6 +502,7 @@ export class GameWorldCore {
     if (!current || current.id !== socketId) return;
     this.connected.delete(userId);
     this.socketRateLimits.delete(userId);
+    this.lastChatAtMs.delete(userId);
 
     const now = Date.now();
     for (const jet of this.jets.values()) {
@@ -905,6 +907,29 @@ export class GameWorldCore {
         type: 'JET_DELETED',
         jetId: jet.id,
         ownerId: account.id,
+      });
+    } else if (msg.type === 'PING') {
+      if (!isFiniteNum(msg.clientTimeMs)) return;
+      const sock = this.connected.get(userId);
+      if (!sock) return;
+      this.sendTo(sock, {
+        type: 'PONG',
+        clientTimeMs: msg.clientTimeMs,
+        serverTimeMs: now,
+      });
+    } else if (msg.type === 'CHAT') {
+      if (typeof msg.text !== 'string') return;
+      const lastSent = this.lastChatAtMs.get(account.id) ?? 0;
+      if (now - lastSent < 1000) return;
+      const clean = msg.text.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 120);
+      if (!clean) return;
+      this.lastChatAtMs.set(account.id, now);
+      this.broadcastAll({
+        type: 'CHAT_MESSAGE',
+        senderId: account.id,
+        senderCallsign: account.callsign,
+        text: clean,
+        timestampMs: now,
       });
     }
   }
