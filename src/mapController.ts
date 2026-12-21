@@ -420,6 +420,16 @@ export class TerrainMapController {
     return { lat: c.lat, lng: c.lng };
   }
 
+  public getBounds(): { west: number; east: number; north: number; south: number } {
+    const b = this.map.getBounds();
+    return {
+      west: b.getWest(),
+      east: b.getEast(),
+      north: b.getNorth(),
+      south: b.getSouth(),
+    };
+  }
+
   public setFlightCamera(lng: number, lat: number, bearingDeg: number, zoom?: number): void {
     if (this.pointerDownOnMap || performance.now() < this.wheelPauseUntilMs) return;
     if (zoom !== undefined) {

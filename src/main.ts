@@ -32,6 +32,7 @@ import {
   stepGun,
 } from './weapons';
 import { MultiplayerClient } from './multiplayerClient';
+import { MinimapPoint, WorldMinimap } from './minimap';
 import type { AuthMeResponse, AuthUser, NetJetState, NetTerritory } from './netProtocol';
 
 interface LocalJet {
@@ -100,10 +101,21 @@ const hudPilot = document.getElementById('hud-pilot')!;
 const hudZones = document.getElementById('hud-zones')!;
 const hudJet = document.getElementById('hud-jet')!;
 const hudHp = document.getElementById('hud-hp')!;
+const hudHpFill = document.getElementById('hud-hp-fill')!;
+const hudStatusDot = document.getElementById('hud-status-dot')!;
+const hudJetIcon = document.getElementById('hud-jet-icon')!;
 const hudState = document.getElementById('hud-state')!;
 const hudSpeed = document.getElementById('hud-speed')!;
-const hudHeading = document.getElementById('hud-heading')!;
 const hudAmmo = document.getElementById('hud-ammo')!;
+const leaderboardList = document.getElementById('leaderboard-list')!;
+const btnLeaderboardToggle = document.getElementById('btn-leaderboard-toggle') as HTMLButtonElement;
+const lbChevron = document.getElementById('lb-chevron')!;
+const eventCard = document.getElementById('event-card')!;
+const eventTitle = document.getElementById('event-title')!;
+const eventSub = document.getElementById('event-sub')!;
+const eventTimer = document.getElementById('event-timer')!;
+const eventProgressFill = document.getElementById('event-progress-fill')!;
+const minimapCanvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
 const combatToast = document.getElementById('combat-toast')!;
 const respawnOverlay = document.getElementById('respawn-overlay')!;
 const respawnCountdownEl = document.getElementById('respawn-countdown')!;
@@ -291,6 +303,190 @@ const mapController = new TerrainMapController(
 );
 const flightInput = new FlightInput();
 const overlay = new FlightCanvasOverlay(document.getElementById('flight-canvas') as HTMLCanvasElement);
+const worldMinimap = new WorldMinimap(
+  minimapCanvas,
+  (lng, lat) => {
+    mapController.setFollowing(false);
+    mapController.jumpToLocation(lng, lat, Math.min(mapController.getZoom(), 9.5), 0);
+  },
+  () => {
+    recenterOnJet();
+  }
+);
+
+let lastLeaderboardUpdateMs = 0;
+
+function updateLeaderboard(nowMs: number, force = false): void {
+  if (!force && nowMs - lastLeaderboardUpdateMs < 500) return;
+  lastLeaderboardUpdateMs = nowMs;
+
+  const scores = new Map<
+    string,
+    { callsign: string; zones: number; airborne: number; parked: number; isMe: boolean }
+  >();
+
+  if (currentUser) {
+    const myId = mp.playerId || currentUser.id;
+    let airborne = 0;
+    let parked = 0;
+    for (const j of ownedJets) {
+      if (j.jet.flying) airborne++;
+      else parked++;
+    }
+    scores.set(myId, {
+      callsign: mp.callsign || currentUser.callsign,
+      zones: ownedTerritories.size,
+      airborne,
+      parked,
+      isMe: true,
+    });
+  }
+
+  for (const t of remoteTerritories.values()) {
+    const entry = scores.get(t.ownerId) ?? {
+      callsign: t.ownerCallsign,
+      zones: 0,
+      airborne: 0,
+      parked: 0,
+      isMe: false,
+    };
+    entry.zones += 1;
+    entry.callsign = t.ownerCallsign || entry.callsign;
+    scores.set(t.ownerId, entry);
+  }
+
+  for (const rj of remoteJets.values()) {
+    const entry = scores.get(rj.ownerId) ?? {
+      callsign: rj.ownerCallsign,
+      zones: 0,
+      airborne: 0,
+      parked: 0,
+      isMe: false,
+    };
+    if (rj.jet.flying) entry.airborne += 1;
+    else entry.parked += 1;
+    entry.callsign = rj.ownerCallsign || entry.callsign;
+    scores.set(rj.ownerId, entry);
+  }
+
+  const ranked = Array.from(scores.values())
+    .map((item) => ({
+      ...item,
+      score: item.zones * 1000 + item.airborne * 250 + item.parked * 100,
+    }))
+    .sort((a, b) => b.score - a.score || a.callsign.localeCompare(b.callsign))
+    .slice(0, 5);
+
+  leaderboardList.innerHTML = '';
+  if (ranked.length === 0) {
+    const empty = document.createElement('li');
+    empty.className = 'lb-empty';
+    empty.textContent = 'Sign in to join rankings';
+    leaderboardList.appendChild(empty);
+    return;
+  }
+
+  ranked.forEach((row, idx) => {
+    const li = document.createElement('li');
+    li.className = row.isMe ? 'lb-row me' : 'lb-row';
+
+    const rankEl = document.createElement('span');
+    rankEl.className = 'lb-rank';
+    rankEl.textContent = `${idx + 1}.`;
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'lb-name';
+    nameEl.textContent = row.callsign;
+
+    const scoreEl = document.createElement('span');
+    scoreEl.className = 'lb-score';
+    scoreEl.textContent = row.score.toLocaleString();
+
+    li.append(rankEl, nameEl, scoreEl);
+    leaderboardList.appendChild(li);
+  });
+}
+
+function updateEventCard(main: LocalJet | null): void {
+  eventCard.classList.remove('warn', 'danger');
+
+  if (respawnCountdownSec > 0) {
+    eventCard.classList.remove('hidden');
+    eventCard.classList.add('danger');
+    eventTitle.textContent = 'BASE REDEPLOY';
+    eventSub.textContent = 'Carving new home zone';
+    eventTimer.textContent = `00:${String(Math.ceil(respawnCountdownSec)).padStart(2, '0')}`;
+    const pct = Math.max(0, Math.min(100, (respawnCountdownSec / 15) * 100));
+    eventProgressFill.style.width = `${pct.toFixed(1)}%`;
+    return;
+  }
+
+  if (!main) {
+    eventCard.classList.add('hidden');
+    return;
+  }
+
+  const jet = main.jet;
+
+  if (jet.flying && jet.boostPhase === 'cooldown') {
+    eventCard.classList.remove('hidden');
+    eventCard.classList.add('danger');
+    eventTitle.textContent = 'ENGINE COOLDOWN';
+    eventSub.textContent = 'Speed capped at 600 km/h';
+    eventTimer.textContent = `${jet.boostTimerSec.toFixed(1)}s`;
+    const pct = Math.max(0, Math.min(100, (jet.boostTimerSec / 5) * 100));
+    eventProgressFill.style.width = `${pct.toFixed(1)}%`;
+    return;
+  }
+
+  if (jet.flying && jet.boostPhase === 'boosting') {
+    eventCard.classList.remove('hidden');
+    eventCard.classList.add('warn');
+    eventTitle.textContent = 'AFTERBURNER ACTIVE';
+    eventSub.textContent = `+1,000 km/h (${Math.round(jet.speedKmh).toLocaleString()} km/h)`;
+    eventTimer.textContent = `${jet.boostFuelSec.toFixed(1)}s`;
+    const pct = Math.max(0, Math.min(100, (jet.boostFuelSec / BOOST_DURATION_SEC) * 100));
+    eventProgressFill.style.width = `${pct.toFixed(1)}%`;
+    return;
+  }
+
+  if (!jet.flying && jet.pitStopTimerSec !== null && jet.pitStopTimerSec > 0) {
+    eventCard.classList.remove('hidden');
+    eventCard.classList.add('warn');
+    eventTitle.textContent = 'PIT STOP LIMIT';
+    eventSub.textContent = 'Auto-returns home at 00:00';
+    eventTimer.textContent = formatMMSS(jet.pitStopTimerSec);
+    const pct = Math.max(0, Math.min(100, (jet.pitStopTimerSec / 600) * 100));
+    eventProgressFill.style.width = `${pct.toFixed(1)}%`;
+    return;
+  }
+
+  if (jet.flying && jet.waypoint?.phase === 'landing') {
+    const distKm = approxDistanceKm(jet.lat, jet.lng, jet.waypoint.lat, jet.waypoint.lng);
+    const etaSec = jet.speedKmh > 1 ? (distKm / jet.speedKmh) * 3600 : 0;
+    eventCard.classList.remove('hidden');
+    eventTitle.textContent = 'LANDING APPROACH';
+    eventSub.textContent = `${distKm.toFixed(1)} km to base`;
+    eventTimer.textContent = formatMMSS(etaSec);
+    const pct = Math.max(8, Math.min(100, (1 - Math.min(distKm, 25) / 25) * 100));
+    eventProgressFill.style.width = `${pct.toFixed(1)}%`;
+    return;
+  }
+
+  if (jet.flying && jet.waypoint?.phase === 'enroute') {
+    const distKm = approxDistanceKm(jet.lat, jet.lng, jet.waypoint.lat, jet.waypoint.lng);
+    const etaSec = jet.speedKmh > 1 ? (distKm / jet.speedKmh) * 3600 : 0;
+    eventCard.classList.remove('hidden');
+    eventTitle.textContent = 'AUTOPILOT LOCK';
+    eventSub.textContent = `${distKm.toFixed(1)} km to target`;
+    eventTimer.textContent = formatMMSS(etaSec);
+    const pct = Math.max(8, Math.min(100, (1 - Math.min(distKm, 40) / 40) * 100));
+    eventProgressFill.style.width = `${pct.toFixed(1)}%`;
+    return;
+  }
+
+  eventCard.classList.add('hidden');
+}
 
 flightInput.bindSteerButton(btnBankLeft, -1);
 flightInput.bindSteerButton(btnBankRight, 1);
@@ -686,11 +882,6 @@ function approxDistanceKm(lat1: number, lng1: number, lat2: number, lng2: number
 
 function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-}
-
-function cardinalLabel(deg: number): string {
-  const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-  return dirs[Math.round(deg / 45) % 8];
 }
 
 function formatMMSS(sec: number): string {
@@ -1541,12 +1732,24 @@ function frame(nowMs: number): void {
       cameraBearingDeg = mapController.getBearing();
     }
 
-    hudJet.textContent = `${main.label} (${ownedJets.length})`;
+    hudJet.textContent = ownedJets.length > 1 ? `${main.label} (${ownedJets.length})` : main.label;
     hudHp.textContent = `${Math.round(jet.hp)}/${jet.maxHp}`;
     const hpRatio = jet.maxHp > 0 ? jet.hp / jet.maxHp : 0;
-    hudHp.className = hpRatio > 0.6 ? 'hp-good' : hpRatio > 0.3 ? 'hp-warn' : 'hp-low';
+    const hpClass = hpRatio > 0.6 ? 'hp-good' : hpRatio > 0.3 ? 'hp-warn' : 'hp-low';
+    hudHp.className = hpClass;
+    hudHpFill.className = `aircraft-hp-fill ${hpClass}`;
+    hudHpFill.style.width = `${Math.max(0, Math.min(100, hpRatio * 100)).toFixed(1)}%`;
 
-    const hdgRounded = Math.round(jet.headingDeg) % 360;
+    hudJetIcon.classList.toggle('boosting', jet.flying && jet.boostPhase === 'boosting');
+    hudStatusDot.className = 'aircraft-status-dot';
+    if (hpRatio <= 0.3 || jet.boostPhase === 'cooldown') {
+      hudStatusDot.classList.add('danger');
+    } else if (jet.boostPhase === 'boosting' || (jet.pitStopTimerSec !== null && jet.pitStopTimerSec > 0)) {
+      hudStatusDot.classList.add('warn');
+    } else if (jet.flying) {
+      hudStatusDot.classList.add('online');
+    }
+
     if (targetingJetId) {
       const tJet = ownedJets.find((j) => j.id === targetingJetId);
       hudState.textContent = tJet ? `LOCKING ${tJet.label}` : 'SELECTING';
@@ -1575,11 +1778,10 @@ function frame(nowMs: number): void {
     } else {
       hudState.textContent = 'AIRBORNE';
     }
-    hudSpeed.textContent = `${Math.round(jet.speedKmh)} km/h`;
-    hudHeading.textContent = `${hdgRounded}° ${cardinalLabel(hdgRounded)}`;
+    hudSpeed.textContent = `${Math.round(jet.speedKmh).toLocaleString()} km/h`;
     hudAmmo.textContent =
       main.gun.ammo < main.gun.maxAmmo
-        ? `${main.gun.ammo}/${main.gun.maxAmmo} (+10 in ${Math.ceil(main.gun.refillTimerSec)}s)`
+        ? `${main.gun.ammo}/${main.gun.maxAmmo}`
         : `${main.gun.ammo}/${main.gun.maxAmmo}`;
     compassArrow.style.transform = `rotate(${-cameraBearingDeg}deg)`;
     updateCompassTape(jet.headingDeg);
@@ -1587,17 +1789,46 @@ function frame(nowMs: number): void {
     updateFireButton(main);
     updateBoostButton(main);
     updateLandButton(main);
+    updateEventCard(main);
   } else {
     cameraBearingDeg = mapController.getBearing();
     updateCompassTape(cameraBearingDeg);
+    hudJetIcon.classList.remove('boosting');
+    hudStatusDot.className = 'aircraft-status-dot';
     if (respawnCountdownSec > 0) {
       hudState.textContent = `RESPAWN ${Math.ceil(respawnCountdownSec)}s`;
       hudJet.textContent = '0';
       hudHp.textContent = '0/100';
       hudHp.className = 'hp-low';
+      hudHpFill.className = 'aircraft-hp-fill hp-low';
+      hudHpFill.style.width = '0%';
+      hudStatusDot.classList.add('danger');
       hudSpeed.textContent = '0 km/h';
     }
+    updateEventCard(null);
   }
+
+  updateLeaderboard(nowMs);
+
+  const minimapPoints: MinimapPoint[] = [];
+  for (const t of ownedTerritories.values()) {
+    minimapPoints.push({ lat: t.centerLat, lng: t.centerLng, kind: 'owned-zone' });
+  }
+  for (const t of remoteTerritories.values()) {
+    minimapPoints.push({ lat: t.centerLat, lng: t.centerLng, kind: 'enemy-zone' });
+  }
+  for (const rj of remoteJets.values()) {
+    minimapPoints.push({ lat: rj.jet.lat, lng: rj.jet.lng, kind: 'enemy-jet' });
+  }
+  for (const local of ownedJets) {
+    minimapPoints.push({
+      lat: local.jet.lat,
+      lng: local.jet.lng,
+      kind: local.id === mainJetId ? 'main-jet' : 'owned-jet',
+    });
+  }
+  const mapCenter = mapController.getCenter();
+  worldMinimap.render(minimapPoints, mapController.getBounds(), mapCenter.lat, mapCenter.lng, nowMs);
 
   if (targetingJetId && cursorScreen) {
     cursorWorld = mapController.unproject(cursorScreen.x, cursorScreen.y);
@@ -1785,6 +2016,25 @@ btnCmdStats.addEventListener('click', () => {
   btnCmdStats.blur();
   const hidden = hudTopLeft.classList.toggle('hidden');
   btnCmdStats.classList.toggle('active', !hidden);
+});
+
+hudTopLeft.addEventListener('click', () => {
+  if (ownedJets.length <= 1) return;
+  const idx = ownedJets.findIndex((j) => j.id === mainJetId);
+  const next = ownedJets[(idx + 1) % ownedJets.length];
+  if (next) {
+    mainJetId = next.id;
+    targetingJetId = null;
+    updateFlightControlsUI();
+    recenterOnJet();
+  }
+});
+
+btnLeaderboardToggle.addEventListener('click', () => {
+  btnLeaderboardToggle.blur();
+  const collapsed = leaderboardList.classList.toggle('collapsed');
+  lbChevron.classList.toggle('rotated', collapsed);
+  btnLeaderboardToggle.setAttribute('aria-expanded', String(!collapsed));
 });
 
 popRecenter.addEventListener('click', () => {

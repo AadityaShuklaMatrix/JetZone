@@ -506,81 +506,204 @@ textarea {
   font-weight: 700;
 }
 
-/* HUD */
-.hud-top-left {
+/* Category 2: Top-Left Active Aircraft Card */
+.aircraft-card {
   position: fixed;
   top: 58px;
   left: 14px;
   z-index: 10;
-  background: rgba(15, 23, 34, 0.86);
-  color: #f1f5f9;
-  backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 10px;
-  padding: 9px 14px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
-}
-
-.brand {
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
+  gap: 11px;
+  min-width: 288px;
+  max-width: 344px;
+  padding: 10px 13px;
+  background: linear-gradient(145deg, rgba(9, 15, 26, 0.92) 0%, rgba(14, 22, 36, 0.86) 100%);
+  color: #f1f5f9;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
-.badge {
-  font-size: 10px;
-  font-weight: 600;
-  background: rgba(56, 189, 248, 0.22);
-  color: #7dd3fc;
-  padding: 2px 6px;
-  border-radius: 4px;
-  letter-spacing: 0.04em;
+.aircraft-card:hover {
+  border-color: rgba(125, 211, 252, 0.55);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.48), 0 0 14px rgba(56, 189, 248, 0.14);
 }
 
-.online-badge {
-  font-size: 10px;
-  font-weight: 700;
-  background: rgba(148, 163, 184, 0.22);
-  color: #cbd5e1;
-  padding: 2px 7px;
-  border-radius: 999px;
-  letter-spacing: 0.05em;
-}
-
-.online-badge.live {
-  background: rgba(16, 185, 129, 0.24);
-  color: #6ee7b7;
-  border: 1px solid rgba(52, 211, 153, 0.45);
-}
-
-.telemetry {
+.aircraft-thumb {
+  width: 54px;
+  height: 54px;
+  flex-shrink: 0;
   display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  font-size: 12px;
-  color: #94a3b8;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: radial-gradient(circle at 50% 42%, rgba(56, 189, 248, 0.16) 0%, rgba(7, 12, 22, 0.92) 74%);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  box-shadow: inset 0 0 14px rgba(0, 0, 0, 0.55);
+}
+
+.aircraft-thumb-svg {
+  width: 34px;
+  height: 34px;
+  color: #e2e8f0;
+  filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.42));
+  transition: color 0.16s ease, filter 0.16s ease;
+}
+
+.aircraft-thumb-svg.boosting {
+  color: #fde047;
+  filter: drop-shadow(0 0 10px rgba(245, 158, 11, 0.75));
+}
+
+.aircraft-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
   font-variant-numeric: tabular-nums;
 }
 
-.telemetry strong {
-  color: #f8fafc;
-  font-weight: 600;
+.aircraft-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
 }
 
-.telemetry strong.hp-good {
+.aircraft-callsign {
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.aircraft-jet-tag {
+  font-size: 11px;
+  font-weight: 700;
+  color: #7dd3fc;
+  background: rgba(14, 116, 144, 0.28);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  border-radius: 4px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+.aircraft-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #64748b;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.aircraft-status-dot.online {
+  background: #22c55e;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.85);
+}
+
+.aircraft-status-dot.warn {
+  background: #f59e0b;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.85);
+}
+
+.aircraft-status-dot.danger {
+  background: #ef4444;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.85);
+}
+
+.aircraft-hp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.aircraft-hp-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+
+.aircraft-hp-label strong {
+  font-weight: 700;
+}
+
+.aircraft-hp-label strong.hp-good {
   color: #4ade80;
 }
 
-.telemetry strong.hp-warn {
+.aircraft-hp-label strong.hp-warn {
   color: #fbbf24;
 }
 
-.telemetry strong.hp-low {
+.aircraft-hp-label strong.hp-low {
   color: #f87171;
+}
+
+.aircraft-hp-track {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  overflow: hidden;
+}
+
+.aircraft-hp-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.18s ease, background-color 0.2s ease;
+}
+
+.aircraft-hp-fill.hp-good {
+  background: linear-gradient(90deg, #16a34a, #22c55e);
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.65);
+}
+
+.aircraft-hp-fill.hp-warn {
+  background: linear-gradient(90deg, #d97706, #fbbf24);
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.6);
+}
+
+.aircraft-hp-fill.hp-low {
+  background: linear-gradient(90deg, #dc2626, #f87171);
+  box-shadow: 0 0 8px rgba(248, 113, 113, 0.7);
+}
+
+.aircraft-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.aircraft-meta strong {
+  color: #f8fafc;
+  font-weight: 700;
+}
+
+.aircraft-state-pill {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: #bae6fd;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.25);
 }
 
 .combat-toast {
@@ -641,16 +764,291 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
-.hud-top-right {
+/* Category 2: Right Stack (Leaderboard, Live Event Card, Compact Map Controls) */
+.hud-right-stack {
   position: fixed;
   top: 58px;
   right: 14px;
   z-index: 10;
+  width: 224px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   align-items: stretch;
-  min-width: 152px;
+}
+
+.leaderboard-card {
+  background: linear-gradient(160deg, rgba(9, 15, 26, 0.92) 0%, rgba(14, 22, 36, 0.86) 100%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: #f1f5f9;
+}
+
+.lb-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 12px 8px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.lb-trophy {
+  width: 15px;
+  height: 15px;
+  color: #fbbf24;
+  flex-shrink: 0;
+  filter: drop-shadow(0 0 6px rgba(251, 191, 36, 0.45));
+}
+
+.lb-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #f8fafc;
+}
+
+.lb-list {
+  list-style: none;
+  padding: 4px 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lb-list.collapsed {
+  display: none;
+}
+
+.lb-row {
+  display: grid;
+  grid-template-columns: 20px 1fr auto;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.lb-row.me {
+  background: linear-gradient(90deg, rgba(14, 116, 144, 0.52) 0%, rgba(2, 132, 199, 0.24) 100%);
+  border-left: 2px solid #38bdf8;
+  padding-left: 10px;
+  color: #f8fafc;
+  font-weight: 700;
+}
+
+.lb-rank {
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.lb-row.me .lb-rank {
+  color: #bae6fd;
+}
+
+.lb-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lb-score {
+  font-size: 12px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.lb-empty {
+  padding: 8px 12px;
+  font-size: 11px;
+  color: #94a3b8;
+  text-align: center;
+}
+
+.lb-toggle {
+  width: 100%;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 38, 0.65);
+  border: none;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  color: #94a3b8;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.lb-toggle:hover {
+  background: rgba(30, 41, 59, 0.88);
+  color: #f8fafc;
+}
+
+.lb-chevron {
+  font-size: 12px;
+  line-height: 1;
+  transition: transform 0.18s ease;
+}
+
+.lb-chevron.rotated {
+  transform: rotate(180deg);
+}
+
+/* Category 2: Middle-Right Live Event / Status Card */
+.event-card {
+  background: linear-gradient(155deg, rgba(8, 17, 30, 0.93) 0%, rgba(12, 24, 42, 0.88) 100%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  border-radius: 10px;
+  padding: 10px 12px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42), 0 0 14px rgba(56, 189, 248, 0.12);
+  color: #f1f5f9;
+  font-variant-numeric: tabular-nums;
+}
+
+.event-card.warn {
+  border-color: rgba(251, 191, 36, 0.5);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42), 0 0 14px rgba(245, 158, 11, 0.14);
+}
+
+.event-card.danger {
+  border-color: rgba(248, 113, 113, 0.55);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42), 0 0 14px rgba(239, 68, 68, 0.16);
+}
+
+.event-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 6px;
+}
+
+.event-icon {
+  width: 16px;
+  height: 16px;
+  color: #38bdf8;
+  flex-shrink: 0;
+}
+
+.event-card.warn .event-icon {
+  color: #fbbf24;
+}
+
+.event-card.danger .event-icon {
+  color: #f87171;
+}
+
+.event-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #f8fafc;
+}
+
+.event-body {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.event-sub {
+  font-size: 11px;
+  color: #cbd5e1;
+  line-height: 1.3;
+}
+
+.event-timer {
+  font-size: 15px;
+  font-weight: 800;
+  color: #fbbf24;
+  white-space: nowrap;
+}
+
+.event-progress-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.9);
+  overflow: hidden;
+}
+
+.event-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0284c7, #38bdf8);
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.65);
+  transition: width 0.15s linear;
+}
+
+.event-card.warn .event-progress-fill {
+  background: linear-gradient(90deg, #d97706, #fbbf24);
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.65);
+}
+
+.event-card.danger .event-progress-fill {
+  background: linear-gradient(90deg, #dc2626, #f87171);
+  box-shadow: 0 0 8px rgba(248, 113, 113, 0.65);
+}
+
+/* Compact Camera & Fleet Controls inside Right Stack */
+.hud-map-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hud-map-controls .hud-btn {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+/* Category 2: Bottom-Left Global Minimap */
+.minimap-card {
+  position: fixed;
+  bottom: 14px;
+  left: 14px;
+  z-index: 10;
+  width: 210px;
+  height: 112px;
+  border-radius: 9px;
+  overflow: hidden;
+  background: rgba(9, 14, 24, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  cursor: crosshair;
+  transition: border-color 0.15s ease;
+}
+
+.minimap-card:hover {
+  border-color: rgba(125, 211, 252, 0.65);
+}
+
+#minimap-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.minimap-tag {
+  position: absolute;
+  top: 5px;
+  left: 7px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: rgba(203, 213, 225, 0.72);
+  pointer-events: none;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
 
 .btn-row {
@@ -1014,9 +1412,20 @@ textarea {
   .hint-bar {
     display: none;
   }
-  .telemetry {
-    gap: 8px;
-    font-size: 11px;
+  .aircraft-card {
+    min-width: 224px;
+    padding: 8px 10px;
+  }
+  .aircraft-thumb {
+    width: 42px;
+    height: 42px;
+  }
+  .hud-right-stack {
+    width: 184px;
+  }
+  .minimap-card {
+    width: 152px;
+    height: 82px;
   }
   .steer-btn {
     padding: 14px 20px;

@@ -151,16 +151,30 @@
       </div>
     </div>
 
-    <div class="hud-top-left" id="hud-top-left">
-      <div class="telemetry" id="telemetry">
-        <span>PILOT <strong id="hud-pilot">—</strong></span>
-        <span>ZONES <strong id="hud-zones">0</strong></span>
-        <span>JET <strong id="hud-jet">—</strong></span>
-        <span>HP <strong id="hud-hp" class="hp-good">100/100</strong></span>
-        <span>STATE <strong id="hud-state">LOGIN</strong></span>
-        <span>SPD <strong id="hud-speed">0 km/h</strong></span>
-        <span>HDG <strong id="hud-heading">0° N</strong></span>
-        <span>AMMO <strong id="hud-ammo">40/40</strong></span>
+    <div class="aircraft-card" id="hud-top-left" title="Active Aircraft — click to cycle fleet">
+      <div class="aircraft-thumb" aria-hidden="true">
+        <svg id="hud-jet-icon" class="aircraft-thumb-svg" viewBox="0 0 36 36" fill="none">
+          <path d="M18 3L21 13.5L32 21.2L31.4 23.8L20.8 20.5L20 28.4L24.8 31.4L24.2 33.4L18 31.6L11.8 33.4L11.2 31.4L16 28.4L15.2 20.5L4.6 23.8L4 21.2L15 13.5L18 3Z" fill="currentColor" />
+        </svg>
+      </div>
+      <div class="aircraft-info">
+        <div class="aircraft-head">
+          <span class="aircraft-callsign" id="hud-pilot">—</span>
+          <span class="aircraft-jet-tag" id="hud-jet">—</span>
+          <span class="aircraft-status-dot" id="hud-status-dot"></span>
+        </div>
+        <div class="aircraft-hp-row">
+          <span class="aircraft-hp-label">HP <strong id="hud-hp" class="hp-good">100/100</strong></span>
+          <div class="aircraft-hp-track">
+            <div class="aircraft-hp-fill hp-good" id="hud-hp-fill" style="width: 100%"></div>
+          </div>
+        </div>
+        <div class="aircraft-meta">
+          <span>SPD <strong id="hud-speed">0 km/h</strong></span>
+          <span>ZONES <strong id="hud-zones">0</strong></span>
+          <span>AMMO <strong id="hud-ammo">40/40</strong></span>
+          <span class="aircraft-state-pill" id="hud-state">LOGIN</span>
+        </div>
       </div>
     </div>
 
@@ -183,22 +197,61 @@
       </div>
     </div>
 
-    <div class="hud-top-right">
-      <button id="btn-center-jet" class="hud-btn center-btn following" title="Center camera on your main jet (C)">
-        <span class="center-icon">◎</span>
-        <span id="center-label">Locked on Jet</span>
-      </button>
-      <button id="btn-orientation" class="hud-btn primary" title="Switch between Nose-Up and North-Up view (V)">
-        <span id="compass-arrow" class="compass-arrow">▲</span>
-        <span id="orientation-label">Nose-Up</span>
-      </button>
-      <button id="btn-add-wingman" class="hud-btn wingman-btn hidden" title="Spawn another friendly jet at base to test fleet switching">
-        ＋ Add Wingman
-      </button>
-      <div class="btn-row">
-        <button id="btn-zoom-in" class="hud-btn" title="Zoom in (+)">＋</button>
-        <button id="btn-zoom-out" class="hud-btn" title="Zoom out (-)">－</button>
+    <aside class="hud-right-stack" id="hud-right-stack">
+      <section class="leaderboard-card" id="leaderboard-card" aria-label="Leaderboard">
+        <div class="lb-header">
+          <svg class="lb-trophy" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M6 3h8v4a4 4 0 0 1-8 0V3Z" fill="currentColor" />
+            <path d="M6 4.5H3.5a1 1 0 0 0-1 1v1A3 3 0 0 0 5.5 9.5H6M14 4.5h2.5a1 1 0 0 1 1 1v1a3 3 0 0 1-3 3H14M10 11v4M7 16.5h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span class="lb-title">LEADERBOARD</span>
+        </div>
+        <ol class="lb-list" id="leaderboard-list"></ol>
+        <button id="btn-leaderboard-toggle" class="lb-toggle" type="button" title="Collapse or expand leaderboard" aria-expanded="true">
+          <span class="lb-chevron" id="lb-chevron">⌃</span>
+        </button>
+      </section>
+
+      <section class="event-card hidden" id="event-card" aria-live="polite">
+        <div class="event-head">
+          <svg class="event-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <circle cx="10" cy="10" r="6.8" stroke="currentColor" stroke-width="1.6" />
+            <circle cx="10" cy="10" r="2.2" fill="currentColor" />
+            <path d="M10 1.5V4M10 16v2.5M1.5 10H4M16 10h2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+          </svg>
+          <span class="event-title" id="event-title">ACTIVE EVENT</span>
+        </div>
+        <div class="event-body">
+          <span class="event-sub" id="event-sub">—</span>
+          <span class="event-timer" id="event-timer">00:00</span>
+        </div>
+        <div class="event-progress-track">
+          <div class="event-progress-fill" id="event-progress-fill" style="width: 100%"></div>
+        </div>
+      </section>
+
+      <div class="hud-map-controls">
+        <button id="btn-center-jet" class="hud-btn center-btn following" title="Center camera on your main jet (C)">
+          <span class="center-icon">◎</span>
+          <span id="center-label">Locked on Jet</span>
+        </button>
+        <button id="btn-orientation" class="hud-btn primary" title="Switch between Nose-Up and North-Up view (V)">
+          <span id="compass-arrow" class="compass-arrow">▲</span>
+          <span id="orientation-label">Nose-Up</span>
+        </button>
+        <button id="btn-add-wingman" class="hud-btn wingman-btn hidden" title="Spawn another friendly jet at base to test fleet switching">
+          ＋ Add Wingman
+        </button>
+        <div class="btn-row">
+          <button id="btn-zoom-in" class="hud-btn" title="Zoom in (+)">＋</button>
+          <button id="btn-zoom-out" class="hud-btn" title="Zoom out (-)">－</button>
+        </div>
       </div>
+    </aside>
+
+    <div class="minimap-card" id="minimap-card" title="Global Radar — click to jump camera, double-click to recenter on jet">
+      <canvas id="minimap-canvas"></canvas>
+      <span class="minimap-tag">GLOBAL RADAR</span>
     </div>
 
     <div class="hud-bottom-center">
