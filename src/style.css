@@ -506,17 +506,28 @@ textarea {
   font-weight: 700;
 }
 
-/* Category 2: Top-Left Active Aircraft Card */
-.aircraft-card {
+/* Category 2: Top-Left Active Aircraft Card + Fleet List Stack */
+.hud-left-stack {
   position: fixed;
   top: 58px;
   left: 14px;
   z-index: 10;
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(320px, calc(100vw - 28px));
+  pointer-events: none;
+}
+
+.hud-left-stack > * {
+  pointer-events: auto;
+}
+
+.aircraft-card {
+  display: flex;
   align-items: center;
   gap: 11px;
-  min-width: 288px;
-  max-width: 344px;
+  width: 100%;
   padding: 10px 13px;
   background: linear-gradient(145deg, rgba(9, 15, 26, 0.92) 0%, rgba(14, 22, 36, 0.86) 100%);
   color: #f1f5f9;
@@ -527,6 +538,166 @@ textarea {
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   cursor: pointer;
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.fleet-card {
+  width: 100%;
+  background: linear-gradient(155deg, rgba(9, 15, 26, 0.9) 0%, rgba(14, 22, 36, 0.84) 100%);
+  color: #f1f5f9;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 10px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+}
+
+.fleet-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(15, 23, 38, 0.55);
+}
+
+.fleet-header-icon {
+  width: 13px;
+  height: 13px;
+  color: #7dd3fc;
+  flex-shrink: 0;
+}
+
+.fleet-title {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  color: #cbd5e1;
+}
+
+.fleet-count {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 700;
+  color: #7dd3fc;
+  background: rgba(14, 116, 144, 0.28);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fleet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  max-height: 190px;
+  overflow-y: auto;
+}
+
+.fleet-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(15, 23, 38, 0.58);
+  color: #e2e8f0;
+  font-family: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+
+.fleet-row:hover {
+  background: rgba(14, 116, 144, 0.28);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #f8fafc;
+}
+
+.fleet-row:active {
+  transform: scale(0.99);
+}
+
+.fleet-row-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #64748b;
+  flex-shrink: 0;
+}
+
+.fleet-row-dot.online {
+  background: #22c55e;
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.8);
+}
+
+.fleet-row-dot.warn {
+  background: #f59e0b;
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.8);
+}
+
+.fleet-row-dot.danger {
+  background: #ef4444;
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.8);
+}
+
+.fleet-row-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: #f8fafc;
+  min-width: 24px;
+}
+
+.fleet-row-state {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #93c5fd;
+  background: rgba(30, 58, 138, 0.34);
+  border: 1px solid rgba(96, 165, 250, 0.28);
+  border-radius: 4px;
+  padding: 1px 5px;
+  white-space: nowrap;
+}
+
+.fleet-row-state.parked {
+  color: #cbd5e1;
+  background: rgba(51, 65, 85, 0.45);
+  border-color: rgba(148, 163, 184, 0.24);
+}
+
+.fleet-row-hp {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.fleet-row-hp.hp-good {
+  color: #4ade80;
+}
+
+.fleet-row-hp.hp-warn {
+  color: #fbbf24;
+}
+
+.fleet-row-hp.hp-low {
+  color: #f87171;
+}
+
+.fleet-row-dist {
+  font-size: 10px;
+  font-weight: 600;
+  color: #94a3b8;
+  min-width: 44px;
+  text-align: right;
+  white-space: nowrap;
 }
 
 .aircraft-card:hover {

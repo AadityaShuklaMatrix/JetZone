@@ -438,10 +438,6 @@ export class GameWorldCore {
   }
 
   private pickReturnHomeTerritory(userId: string, jet: NetJetState): NetTerritory | null {
-    const parent = this.territories.get(jet.parentTerritoryId);
-    if (parent && parent.ownerId === userId) {
-      return parent;
-    }
     let best: NetTerritory | null = null;
     let bestDist = Infinity;
     for (const t of this.territories.values()) {

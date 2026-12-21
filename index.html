@@ -151,31 +151,44 @@
       </div>
     </div>
 
-    <div class="aircraft-card" id="hud-top-left" title="Active Aircraft — click to cycle fleet">
-      <div class="aircraft-thumb" aria-hidden="true">
-        <svg id="hud-jet-icon" class="aircraft-thumb-svg" viewBox="0 0 36 36" fill="none">
-          <path d="M18 3L21 13.5L32 21.2L31.4 23.8L20.8 20.5L20 28.4L24.8 31.4L24.2 33.4L18 31.6L11.8 33.4L11.2 31.4L16 28.4L15.2 20.5L4.6 23.8L4 21.2L15 13.5L18 3Z" fill="currentColor" />
-        </svg>
-      </div>
-      <div class="aircraft-info">
-        <div class="aircraft-head">
-          <span class="aircraft-callsign" id="hud-pilot">—</span>
-          <span class="aircraft-jet-tag" id="hud-jet">—</span>
-          <span class="aircraft-status-dot" id="hud-status-dot"></span>
+    <div class="hud-left-stack" id="hud-left-stack">
+      <div class="aircraft-card" id="hud-top-left" title="Active Aircraft — click to cycle fleet">
+        <div class="aircraft-thumb" aria-hidden="true">
+          <svg id="hud-jet-icon" class="aircraft-thumb-svg" viewBox="0 0 36 36" fill="none">
+            <path d="M18 3L21 13.5L32 21.2L31.4 23.8L20.8 20.5L20 28.4L24.8 31.4L24.2 33.4L18 31.6L11.8 33.4L11.2 31.4L16 28.4L15.2 20.5L4.6 23.8L4 21.2L15 13.5L18 3Z" fill="currentColor" />
+          </svg>
         </div>
-        <div class="aircraft-hp-row">
-          <span class="aircraft-hp-label">HP <strong id="hud-hp" class="hp-good">100/100</strong></span>
-          <div class="aircraft-hp-track">
-            <div class="aircraft-hp-fill hp-good" id="hud-hp-fill" style="width: 100%"></div>
+        <div class="aircraft-info">
+          <div class="aircraft-head">
+            <span class="aircraft-callsign" id="hud-pilot">—</span>
+            <span class="aircraft-jet-tag" id="hud-jet">—</span>
+            <span class="aircraft-status-dot" id="hud-status-dot"></span>
+          </div>
+          <div class="aircraft-hp-row">
+            <span class="aircraft-hp-label">HP <strong id="hud-hp" class="hp-good">100/100</strong></span>
+            <div class="aircraft-hp-track">
+              <div class="aircraft-hp-fill hp-good" id="hud-hp-fill" style="width: 100%"></div>
+            </div>
+          </div>
+          <div class="aircraft-meta">
+            <span>SPD <strong id="hud-speed">0 km/h</strong></span>
+            <span>ZONES <strong id="hud-zones">0</strong></span>
+            <span>AMMO <strong id="hud-ammo">40/40</strong></span>
+            <span class="aircraft-state-pill" id="hud-state">LOGIN</span>
           </div>
         </div>
-        <div class="aircraft-meta">
-          <span>SPD <strong id="hud-speed">0 km/h</strong></span>
-          <span>ZONES <strong id="hud-zones">0</strong></span>
-          <span>AMMO <strong id="hud-ammo">40/40</strong></span>
-          <span class="aircraft-state-pill" id="hud-state">LOGIN</span>
-        </div>
       </div>
+
+      <section class="fleet-card hidden" id="fleet-list-card" aria-label="Other Planes">
+        <div class="fleet-header">
+          <svg class="fleet-header-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 2.5L14 9.5L21 14.5L20.6 16.3L13.8 14L13.3 19.2L16.5 21.2L16.1 22.5L12 21.3L7.9 22.5L7.5 21.2L10.7 19.2L10.2 14L3.4 16.3L3 14.5L10 9.5L12 2.5Z" fill="currentColor" />
+          </svg>
+          <span class="fleet-title">OTHER PLANES</span>
+          <span class="fleet-count" id="fleet-count">0</span>
+        </div>
+        <div class="fleet-list" id="fleet-list" role="list"></div>
+      </section>
     </div>
 
     <div id="combat-toast" class="combat-toast hidden"></div>

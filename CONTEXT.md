@@ -21,7 +21,7 @@
   - **M8 (Accounts, Persistent World & Cloudflare Hosting):** Secure email/password auth + Google/Gmail OAuth support, `HttpOnly` session cookies, persistent territories & jets restored on login, server-side disconnect return-to-base landing autopilot, and Cloudflare Worker + SQLite Durable Object (`wrangler.jsonc` ready for `jetzone.fun`).
 - **Tactical HUD Redesign (4 Staged Categories — In Progress):**
   - Category 1 (Top Command Bar) — **done & verified live** (JetZone logo + online status, scrolling compass tape, live clock/UTC, settings popover, telemetry toggle, sign-out icon).
-  - Category 2 (Floating Side Panels) — **done & verified live** (Top-left Active Aircraft Card with jet icon & HP bar, Top-right collapsible Leaderboard, Middle-right Live Event Card, Bottom-left interactive zero-tile Global Minimap).
+  - Category 2 (Floating Side Panels) — **done & verified live** (Top-left Active Aircraft Card + clickable **Other Planes** fleet switcher list underneath, Top-right collapsible Leaderboard, Middle-right Live Event Card, Bottom-left interactive zero-tile Global Minimap; any owned jet can land at any owned base center).
   - Category 3 (Bottom Action Dock & Status Footer) — next.
   - Category 4 (On-Map Tactical Visuals) — pending.
 - **Pre-M8 Polish, Juice, Audio & Retention Track (Planned):**

@@ -85,7 +85,11 @@ const btnUseGps = document.getElementById('btn-use-gps') as HTMLButtonElement;
 const gpsStatus = document.getElementById('gps-status')!;
 const regionGrid = document.getElementById('region-grid')!;
 
+const hudLeftStack = document.getElementById('hud-left-stack')!;
 const hudTopLeft = document.getElementById('hud-top-left')!;
+const fleetListCard = document.getElementById('fleet-list-card')!;
+const fleetListEl = document.getElementById('fleet-list')!;
+const fleetCountEl = document.getElementById('fleet-count')!;
 const hudOnline = document.getElementById('hud-online')!;
 const hudOnlineDot = document.getElementById('hud-online-dot')!;
 const cmdCompassBtn = document.getElementById('cmd-compass-btn') as HTMLButtonElement;
@@ -315,6 +319,128 @@ const worldMinimap = new WorldMinimap(
 );
 
 let lastLeaderboardUpdateMs = 0;
+let lastFleetListUpdateMs = 0;
+
+function formatJetShortState(jet: JetState): { text: string; parked: boolean; dot: 'online' | 'warn' | 'danger' | 'idle' } {
+  const hpRatio = jet.maxHp > 0 ? jet.hp / jet.maxHp : 0;
+  let dot: 'online' | 'warn' | 'danger' | 'idle' = 'idle';
+  if (hpRatio <= 0.3 || jet.boostPhase === 'cooldown') {
+    dot = 'danger';
+  } else if (jet.boostPhase === 'boosting' || jet.waypoint?.phase === 'landing' || (jet.pitStopTimerSec !== null && jet.pitStopTimerSec > 0)) {
+    dot = 'warn';
+  } else if (jet.flying) {
+    dot = 'online';
+  }
+
+  if (!jet.flying) {
+    if (jet.hp < jet.maxHp) return { text: 'REPAIRING', parked: true, dot };
+    if (jet.pitStopTimerSec !== null && jet.pitStopTimerSec > 0) {
+      return { text: `PIT ${formatMMSS(jet.pitStopTimerSec)}`, parked: true, dot };
+    }
+    return { text: 'PARKED', parked: true, dot };
+  }
+  if (jet.waypoint?.phase === 'landing') return { text: 'LANDING', parked: false, dot };
+  if (jet.boostPhase === 'boosting') return { text: 'BOOST', parked: false, dot };
+  if (jet.boostPhase === 'cooldown') return { text: 'COOLING', parked: false, dot };
+  if (jet.waypoint?.phase === 'orbiting') return { text: 'ORBITING', parked: false, dot };
+  if (jet.waypoint?.phase === 'enroute') return { text: 'AUTOPILOT', parked: false, dot };
+  return { text: 'AIRBORNE', parked: false, dot };
+}
+
+function updateFleetList(nowMs: number, force = false): void {
+  if (!force && nowMs - lastFleetListUpdateMs < 250) return;
+  lastFleetListUpdateMs = nowMs;
+
+  const main = getMainLocalJet();
+  const others = ownedJets.filter((j) => j.id !== main?.id);
+
+  if (others.length === 0) {
+    fleetListCard.classList.add('hidden');
+    if (fleetListEl.childElementCount > 0) {
+      fleetListEl.innerHTML = '';
+    }
+    fleetCountEl.textContent = '0';
+    return;
+  }
+
+  fleetListCard.classList.remove('hidden');
+  fleetCountEl.textContent = String(others.length);
+
+  // Reuse existing buttons in place when the list of IDs hasn't changed so clicks never drop at 60 FPS
+  const currentIds = Array.from(fleetListEl.children).map((el) => (el as HTMLElement).dataset.jetId ?? '');
+  const nextIds = others.map((j) => j.id);
+  const structureChanged =
+    currentIds.length !== nextIds.length || currentIds.some((id, i) => id !== nextIds[i]);
+
+  if (structureChanged) {
+    fleetListEl.innerHTML = '';
+    for (const item of others) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'fleet-row';
+      btn.dataset.jetId = item.id;
+      btn.setAttribute('role', 'listitem');
+      btn.title = `Switch to ${item.label} and travel to it`;
+
+      const dot = document.createElement('span');
+      dot.className = 'fleet-row-dot';
+
+      const label = document.createElement('span');
+      label.className = 'fleet-row-label';
+      label.textContent = item.label;
+
+      const state = document.createElement('span');
+      state.className = 'fleet-row-state';
+
+      const hp = document.createElement('span');
+      hp.className = 'fleet-row-hp';
+
+      const dist = document.createElement('span');
+      dist.className = 'fleet-row-dist';
+
+      btn.append(dot, label, state, hp, dist);
+      btn.addEventListener('click', () => {
+        const target = ownedJets.find((j) => j.id === item.id);
+        if (!target) return;
+        mainJetId = target.id;
+        targetingJetId = null;
+        updateFlightControlsUI();
+        recenterOnJet();
+        updateFleetList(performance.now(), true);
+        btn.blur();
+      });
+      fleetListEl.appendChild(btn);
+    }
+  }
+
+  for (let i = 0; i < others.length; i++) {
+    const item = others[i];
+    const row = fleetListEl.children[i] as HTMLElement | undefined;
+    if (!row) continue;
+
+    const status = formatJetShortState(item.jet);
+    const hpRatio = item.jet.maxHp > 0 ? item.jet.hp / item.jet.maxHp : 0;
+    const hpClass = hpRatio > 0.6 ? 'hp-good' : hpRatio > 0.3 ? 'hp-warn' : 'hp-low';
+
+    const dotEl = row.children[0] as HTMLElement;
+    const stateEl = row.children[2] as HTMLElement;
+    const hpEl = row.children[3] as HTMLElement;
+    const distEl = row.children[4] as HTMLElement;
+
+    dotEl.className = status.dot === 'idle' ? 'fleet-row-dot' : `fleet-row-dot ${status.dot}`;
+    stateEl.textContent = status.text;
+    stateEl.className = status.parked ? 'fleet-row-state parked' : 'fleet-row-state';
+    hpEl.textContent = `${Math.round(item.jet.hp)} HP`;
+    hpEl.className = `fleet-row-hp ${hpClass}`;
+
+    if (main) {
+      const distKm = approxDistanceKm(main.jet.lat, main.jet.lng, item.jet.lat, item.jet.lng);
+      distEl.textContent = distKm < 1 ? '<1 km' : `${distKm < 10 ? distKm.toFixed(1) : Math.round(distKm)} km`;
+    } else {
+      distEl.textContent = '';
+    }
+  }
+}
 
 function updateLeaderboard(nowMs: number, force = false): void {
   if (!force && nowMs - lastLeaderboardUpdateMs < 500) return;
@@ -637,8 +763,21 @@ const mp = new MultiplayerClient({
       for (const j of msg.ownJets) {
         const local = hydrateLocalJetFromNet(j);
         if (local.jet.waypoint?.phase === 'landing') {
-          const home = ownedTerritories.get(local.parentTerritoryId) ?? firstTerr;
-          local.jet.landingTargetTerritoryId = home.id;
+          let bestTerr: NetTerritory = ownedTerritories.get(local.parentTerritoryId) ?? firstTerr;
+          let bestDist = Infinity;
+          for (const t of ownedTerritories.values()) {
+            const d = approxDistanceKm(
+              local.jet.waypoint.lat,
+              local.jet.waypoint.lng,
+              t.centerLat,
+              t.centerLng
+            );
+            if (d < bestDist) {
+              bestDist = d;
+              bestTerr = t;
+            }
+          }
+          local.jet.landingTargetTerritoryId = bestTerr.id;
         }
         ownedJets.push(local);
       }
@@ -945,6 +1084,7 @@ function updateOrientationButton(): void {
 }
 
 function updateFlightControlsUI(): void {
+  updateFleetList(performance.now(), true);
   const main = getMainLocalJet();
   if (!main) {
     btnTakeoff.classList.add('hidden');
@@ -1126,6 +1266,7 @@ function handleAddWingman(): void {
 function selectMainJet(local: LocalJet): void {
   mainJetId = local.id;
   updateFlightControlsUI();
+  updateFleetList(performance.now(), true);
   if (mapController.isFollowing()) {
     recenterOnJet();
   }
@@ -1140,23 +1281,10 @@ function handleTakeOff(): void {
   recenterOnJet(12.8);
 }
 
-function isTerritoryOccupiedByOtherJet(territoryId: string, ignoreJetId: string): boolean {
-  return ownedJets.some(
-    (other) =>
-      other.id !== ignoreJetId &&
-      ((!other.jet.flying && other.jet.landedTerritoryId === territoryId) ||
-        other.jet.landingTargetTerritoryId === territoryId)
-  );
-}
-
 function findClosestOwnedLandingTerritory(local: LocalJet): NetTerritory | null {
   let best: NetTerritory | null = null;
   let bestDist = Infinity;
   for (const terr of ownedTerritories.values()) {
-    const isHomeBase = terr.id === local.parentTerritoryId;
-    // A jet can always land at its own home base (even when sibling wingmen share it).
-    // Non-home pit-stop territories still require no other jet parked/landing there.
-    if (!isHomeBase && isTerritoryOccupiedByOtherJet(terr.id, local.id)) continue;
     const d = approxDistanceKm(local.jet.lat, local.jet.lng, terr.centerLat, terr.centerLng);
     if (d < bestDist) {
       bestDist = d;
@@ -1620,11 +1748,10 @@ function frame(nowMs: number): void {
     // Check landing arrival for jets on landing approach
     if (local.jet.flying && local.jet.landingTargetTerritoryId) {
       const targetTerr = ownedTerritories.get(local.jet.landingTargetTerritoryId);
-      const isHomeTarget = targetTerr?.id === local.parentTerritoryId;
-      if (!targetTerr || (!isHomeTarget && isTerritoryOccupiedByOtherJet(targetTerr.id, local.id))) {
+      if (!targetTerr) {
         cancelJetLanding(local.jet);
         if (isMain) {
-          showCombatToast('Landing aborted — territory unavailable');
+          showCombatToast('Landing aborted — territory lost');
         }
       } else {
         const distKm = approxDistanceKm(
@@ -1829,6 +1956,7 @@ function frame(nowMs: number): void {
   }
 
   updateLeaderboard(nowMs);
+  updateFleetList(nowMs);
 
   const minimapPoints: MinimapPoint[] = [];
   for (const t of ownedTerritories.values()) {
@@ -1949,6 +2077,7 @@ function resetToSignedOut(): void {
   hudState.textContent = 'LOGIN';
   refreshTerritoryLayers();
   updateFlightControlsUI();
+  updateFleetList(performance.now(), true);
   updateOnlineBadge();
 }
 
@@ -2034,7 +2163,7 @@ btnCmdSettings.addEventListener('click', (e) => {
 
 btnCmdStats.addEventListener('click', () => {
   btnCmdStats.blur();
-  const hidden = hudTopLeft.classList.toggle('hidden');
+  const hidden = hudLeftStack.classList.toggle('hidden');
   btnCmdStats.classList.toggle('active', !hidden);
 });
 
@@ -2046,6 +2175,7 @@ hudTopLeft.addEventListener('click', () => {
     mainJetId = next.id;
     targetingJetId = null;
     updateFlightControlsUI();
+    updateFleetList(performance.now(), true);
     recenterOnJet();
   }
 });
