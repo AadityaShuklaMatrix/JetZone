@@ -227,6 +227,7 @@ export class GameWorldCore {
   private readonly persistence: WorldPersistence;
   private readonly accounts = new Map<string, UserAccount>();
   private readonly accountsByEmail = new Map<string, UserAccount>();
+  private readonly accountsByGoogleSub = new Map<string, UserAccount>();
   private readonly sessions = new Map<string, UserSession>();
   private readonly territories = new Map<string, NetTerritory>();
   private readonly jets = new Map<string, NetJetState>();
@@ -249,6 +250,9 @@ export class GameWorldCore {
     for (const acc of snap.accounts) {
       this.accounts.set(acc.id, acc);
       this.accountsByEmail.set(acc.email.toLowerCase(), acc);
+      if (acc.googleSub) {
+        this.accountsByGoogleSub.set(acc.googleSub, acc);
+      }
     }
     const now = Date.now();
     for (const sess of snap.sessions) {
@@ -279,10 +283,7 @@ export class GameWorldCore {
 
   public findAccountByGoogleSub(googleSub: string): UserAccount | null {
     if (!googleSub) return null;
-    for (const acc of this.accounts.values()) {
-      if (acc.googleSub === googleSub) return acc;
-    }
-    return null;
+    return this.accountsByGoogleSub.get(googleSub) ?? null;
   }
 
   public createAccount(params: {
@@ -310,6 +311,9 @@ export class GameWorldCore {
     };
     this.accounts.set(account.id, account);
     this.accountsByEmail.set(account.email, account);
+    if (account.googleSub) {
+      this.accountsByGoogleSub.set(account.googleSub, account);
+    }
     this.persistence.saveAccount(account);
     return account;
   }

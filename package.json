@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && tsc -p tsconfig.worker.json && vite build",
+    "test": "vitest run",
+    "build": "vitest run && tsc --noEmit && tsc -p tsconfig.worker.json && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.worker.json",
     "deploy": "npm run build && npx wrangler deploy"

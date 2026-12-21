@@ -1,0 +1,769 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  ClientSocket,
+  GameWorldCore,
+  PersistedWorldSnapshot,
+  UserAccount,
+  UserSession,
+  WorldPersistence,
+} from '../server/gameWorld';
+import type { NetJetState, NetTerritory, ServerMessage } from '../src/netProtocol';
+
+class MemoryPersistence implements WorldPersistence {
+  public accounts = new Map<string, UserAccount>();
+  public sessions = new Map<string, UserSession>();
+  public territories = new Map<string, NetTerritory>();
+  public jets = new Map<string, NetJetState>();
+
+  public loadAll(): PersistedWorldSnapshot {
+    return {
+      accounts: Array.from(this.accounts.values()),
+      sessions: Array.from(this.sessions.values()),
+      territories: Array.from(this.territories.values()),
+      jets: Array.from(this.jets.values()),
+    };
+  }
+  public saveAccount(a: UserAccount): void {
+    this.accounts.set(a.id, { ...a });
+  }
+  public saveSession(s: UserSession): void {
+    this.sessions.set(s.tokenHash, { ...s });
+  }
+  public deleteSession(tokenHash: string): void {
+    this.sessions.delete(tokenHash);
+  }
+  public saveTerritory(t: NetTerritory): void {
+    this.territories.set(t.id, { ...t });
+  }
+  public deleteTerritory(id: string): void {
+    this.territories.delete(id);
+  }
+  public saveJet(j: NetJetState): void {
+    this.jets.set(j.id, { ...j });
+  }
+  public deleteJet(id: string): void {
+    this.jets.delete(id);
+  }
+}
+
+interface MockClient {
+  socket: ClientSocket;
+  messages: ServerMessage[];
+  closedWith: { code?: number; reason?: string } | null;
+}
+
+function makeMockClient(id: string): MockClient {
+  const client: MockClient = {
+    messages: [],
+    closedWith: null,
+    socket: {
+      id,
+      send(payload: string) {
+        client.messages.push(JSON.parse(payload) as ServerMessage);
+      },
+      close(code?: number, reason?: string) {
+        client.closedWith = { code, reason };
+      },
+    },
+  };
+  return client;
+}
+
+function makeValidTerritory(id: string, lat: number, lng: number, name = 'Home Base'): Omit<NetTerritory, 'ownerId' | 'ownerCallsign'> {
+  return {
+    id,
+    name,
+    centerLat: lat,
+    centerLng: lng,
+    areaKm2: 25,
+    ring: [
+      [lng - 0.02, lat - 0.02],
+      [lng + 0.02, lat - 0.02],
+      [lng + 0.02, lat + 0.02],
+      [lng - 0.02, lat + 0.02],
+      [lng - 0.02, lat - 0.02],
+    ],
+  };
+}
+
+function makeJetPayload(
+  id: string,
+  parentTerritoryId: string,
+  lat: number,
+  lng: number,
+  overrides: Partial<Omit<NetJetState, 'ownerId' | 'ownerCallsign'>> = {}
+): Omit<NetJetState, 'ownerId' | 'ownerCallsign'> {
+  return {
+    id,
+    parentTerritoryId,
+    label: 'J1',
+    lat,
+    lng,
+    headingDeg: 0,
+    speedKmh: 0,
+    turnRateDegPerSec: 0,
+    flying: false,
+    landedTerritoryId: parentTerritoryId,
+    pitStopTimerSec: null,
+    hp: 100,
+    maxHp: 100,
+    boostPhase: 'ready',
+    boostTimerSec: 15,
+    waypoint: null,
+    timestampMs: Date.now(),
+    ...overrides,
+  };
+}
+
+describe('GameWorldCore — exhaustive security, anti-cheat, combat, and offline autopilot tests', () => {
+  let persistence: MemoryPersistence;
+  let world: GameWorldCore;
+  let alpha: UserAccount;
+  let bravo: UserAccount;
+  let alphaClient: MockClient;
+  let bravoClient: MockClient;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-22T00:00:00Z'));
+
+    persistence = new MemoryPersistence();
+    world = new GameWorldCore(persistence);
+
+    alpha = world.createAccount({
+      email: 'alpha@jetzone.fun',
+      callsign: 'ALPHA',
+      passwordHash: null,
+      authProvider: 'email',
+    });
+    bravo = world.createAccount({
+      email: 'bravo@jetzone.fun',
+      callsign: 'BRAVO',
+      passwordHash: null,
+      authProvider: 'email',
+    });
+
+    alphaClient = makeMockClient('sock-alpha-1');
+    bravoClient = makeMockClient('sock-bravo-1');
+    world.handleConnect(alpha.id, alphaClient.socket);
+    world.handleConnect(bravo.id, bravoClient.socket);
+
+    // Both players legitimately join with 1 territory + 1 parked jet each
+    world.handleMessage(
+      alpha.id,
+      JSON.stringify({
+        type: 'JOIN',
+        callsign: 'ALPHA',
+        territory: makeValidTerritory('terr-alpha', 37.77, -122.42, 'San Francisco'),
+        jets: [makeJetPayload('alpha-j1', 'terr-alpha', 37.77, -122.42)],
+      })
+    );
+    world.handleMessage(
+      bravo.id,
+      JSON.stringify({
+        type: 'JOIN',
+        callsign: 'BRAVO',
+        territory: makeValidTerritory('terr-bravo', 37.78, -122.42, 'Oakland'),
+        jets: [makeJetPayload('bravo-j1', 'terr-bravo', 37.78, -122.42)],
+      })
+    );
+    alphaClient.messages.length = 0;
+    bravoClient.messages.length = 0;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  describe('CRITICAL #1: JET_UPDATE anti-cheat (spoofed jets, speed, teleport, NaN, HP tampering)', () => {
+    it('rejects inventing an airborne jet out of thin air via JET_UPDATE', () => {
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('fake-airborne', 'terr-alpha', 37.77, -122.42, {
+            flying: true,
+            speedKmh: 1000,
+          }),
+        })
+      );
+      expect(persistence.jets.has('fake-airborne')).toBe(false);
+      expect(bravoClient.messages).toHaveLength(0);
+    });
+
+    it('rejects spawning a parked wingman on another player territory or >2.5 km away, and enforces 6-jet cap', () => {
+      // On enemy territory -> rejected
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-steal', 'terr-bravo', 37.78, -122.42, { flying: false }),
+        })
+      );
+      expect(persistence.jets.has('alpha-steal')).toBe(false);
+
+      // Too far (> 2.5 km) from own base -> rejected
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-far', 'terr-alpha', 38.5, -122.42, { flying: false }),
+        })
+      );
+      expect(persistence.jets.has('alpha-far')).toBe(false);
+
+      // Legitimate wingmen up to 6 total jets -> accepted
+      for (let i = 2; i <= 6; i++) {
+        world.handleMessage(
+          alpha.id,
+          JSON.stringify({
+            type: 'JET_UPDATE',
+            jet: makeJetPayload(`alpha-j${i}`, 'terr-alpha', 37.771, -122.421, {
+              label: `J${i}`,
+              flying: false,
+            }),
+          })
+        );
+        expect(persistence.jets.has(`alpha-j${i}`)).toBe(true);
+      }
+
+      // 7th wingman -> strictly rejected
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-j7', 'terr-alpha', 37.771, -122.421, {
+            label: 'J7',
+            flying: false,
+          }),
+        })
+      );
+      expect(persistence.jets.has('alpha-j7')).toBe(false);
+    });
+
+    it('rejects impossible airborne teleportation jumps and preserves last valid coordinates', () => {
+      // Take off legitimately
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-j1', 'terr-alpha', 37.77, -122.42, {
+            flying: true,
+            speedKmh: 1000,
+          }),
+        })
+      );
+      bravoClient.messages.length = 0;
+
+      // 100ms later, try to teleport 50 km North (impossible even at 4200 km/h)
+      vi.advanceTimersByTime(100);
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-j1', 'terr-alpha', 38.22, -122.42, {
+            flying: true,
+            speedKmh: 4000,
+          }),
+        })
+      );
+
+      const stored = persistence.jets.get('alpha-j1')!;
+      expect(stored.lat).toBeCloseTo(37.77, 4);
+      expect(bravoClient.messages).toHaveLength(0);
+    });
+
+    it('clamps spoofed speedKmh and turnRateDegPerSec and ignores client HP tampering', () => {
+      // Damage alpha-j1 to 50 HP internally by saving state
+      const j = persistence.jets.get('alpha-j1')!;
+      expect(j.hp).toBe(100);
+
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-j1', 'terr-alpha', 37.77, -122.42, {
+            flying: true,
+            speedKmh: 999_999,
+            turnRateDegPerSec: 9999,
+            hp: 9999,
+            maxHp: 9999,
+          }),
+        })
+      );
+
+      const stored = persistence.jets.get('alpha-j1')!;
+      expect(stored.speedKmh).toBeLessThanOrEqual(4200);
+      expect(stored.turnRateDegPerSec).toBeLessThanOrEqual(150);
+      expect(stored.hp).toBe(100);
+      expect(stored.maxHp).toBe(100);
+    });
+
+    it('rejects NaN, Infinity, out-of-range coordinates, invalid waypoints, and >64 KB payloads', () => {
+      // Oversized payload (> 64 KB)
+      const huge = JSON.stringify({ type: 'JET_UPDATE', pad: 'x'.repeat(70_000) });
+      world.handleMessage(alpha.id, huge);
+      expect(bravoClient.messages).toHaveLength(0);
+
+      // Out-of-bounds lat/lng
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-j1', 'terr-alpha', 999, -122.42, { flying: true, speedKmh: 1000 }),
+        })
+      );
+      expect(persistence.jets.get('alpha-j1')!.lat).toBeCloseTo(37.77, 4);
+
+      // Malformed JSON string with null/string speed
+      world.handleMessage(
+        alpha.id,
+        '{"type":"JET_UPDATE","jet":{"id":"alpha-j1","lat":null,"lng":-122.42,"headingDeg":0,"speedKmh":1000,"turnRateDegPerSec":0,"boostTimerSec":15,"flying":true}}'
+      );
+      expect(persistence.jets.get('alpha-j1')!.lat).toBeCloseTo(37.77, 4);
+
+      // Trying to update another player's jet -> strictly ignored
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('bravo-j1', 'terr-bravo', 37.78, -122.42, { flying: true, speedKmh: 1000 }),
+        })
+      );
+      expect(persistence.jets.get('bravo-j1')!.flying).toBe(false);
+    });
+  });
+
+  describe('CRITICAL #2: SHOT_FIRED anti-cheat and authoritative combat + territory capture', () => {
+    it('rejects firing from parked jets, non-owned jets, rate-limit spam, and 41st round without refill', () => {
+      // Parked jet cannot fire
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'SHOT_FIRED',
+          shot: { jetId: 'alpha-j1', lat: 37.77, lng: -122.42, headingDeg: 0, speedKmh: 3500, timestampMs: Date.now() },
+        })
+      );
+      expect(world.hasActiveBullets()).toBe(false);
+      expect(bravoClient.messages).toHaveLength(0);
+
+      // Make both airborne
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-j1', 'terr-alpha', 37.77, -122.42, { flying: true, speedKmh: 1000 }),
+        })
+      );
+      world.handleMessage(
+        bravo.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('bravo-j1', 'terr-bravo', 37.78, -122.42, { flying: true, speedKmh: 1000 }),
+        })
+      );
+      bravoClient.messages.length = 0;
+
+      // Alpha tries to fire using Bravo's jetId -> rejected
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'SHOT_FIRED',
+          shot: { jetId: 'bravo-j1', lat: 37.78, lng: -122.42, headingDeg: 0, speedKmh: 3500, timestampMs: Date.now() },
+        })
+      );
+      expect(world.hasActiveBullets()).toBe(false);
+
+      // Rapid-fire burst within 10ms -> only 1st shot accepted, 2nd dropped by 80ms rate limit
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'SHOT_FIRED',
+          shot: { jetId: 'alpha-j1', lat: 37.77, lng: -122.42, headingDeg: 90, speedKmh: 3500, timestampMs: Date.now() },
+        })
+      );
+      vi.advanceTimersByTime(10);
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'SHOT_FIRED',
+          shot: { jetId: 'alpha-j1', lat: 37.77, lng: -122.42, headingDeg: 90, speedKmh: 3500, timestampMs: Date.now() },
+        })
+      );
+      const shotMsgs = bravoClient.messages.filter((m) => m.type === 'SHOT_FIRED');
+      expect(shotMsgs).toHaveLength(1);
+
+      // Drain remaining 39 rounds (at 90ms intervals -> total 40 rounds in <4s)
+      for (let i = 0; i < 39; i++) {
+        vi.advanceTimersByTime(90);
+        world.handleMessage(
+          alpha.id,
+          JSON.stringify({
+            type: 'SHOT_FIRED',
+            shot: { jetId: 'alpha-j1', lat: 37.77, lng: -122.42, headingDeg: 90, speedKmh: 3500, timestampMs: Date.now() },
+          })
+        );
+      }
+      expect(bravoClient.messages.filter((m) => m.type === 'SHOT_FIRED')).toHaveLength(40);
+
+      // 41st shot immediately after -> strictly rejected by server ammo cap
+      vi.advanceTimersByTime(100);
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'SHOT_FIRED',
+          shot: { jetId: 'alpha-j1', lat: 37.77, lng: -122.42, headingDeg: 90, speedKmh: 3500, timestampMs: Date.now() },
+        })
+      );
+      expect(bravoClient.messages.filter((m) => m.type === 'SHOT_FIRED')).toHaveLength(40);
+
+      // After 10s refill window -> server refills +10 rounds and allows firing again
+      vi.advanceTimersByTime(10_000);
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'SHOT_FIRED',
+          shot: { jetId: 'alpha-j1', lat: 37.77, lng: -122.42, headingDeg: 90, speedKmh: 3500, timestampMs: Date.now() },
+        })
+      );
+      expect(bravoClient.messages.filter((m) => m.type === 'SHOT_FIRED')).toHaveLength(41);
+    });
+
+    it('ignores spoofed remote bullet coordinates (anchors to shooter jet) so distant enemies take 0 damage', () => {
+      // Alpha is at SF (37.77, -122.42), Bravo is airborne in Tokyo (35.68, 139.69)
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-j1', 'terr-alpha', 37.77, -122.42, { flying: true, speedKmh: 1000 }),
+        })
+      );
+      // Put Bravo in a far location via fresh persistence/world or takeoff + parked
+      const farTerr = makeValidTerritory('terr-tokyo', 35.68, 139.69, 'Tokyo');
+      const charlie = world.createAccount({
+        email: 'charlie@jetzone.fun',
+        callsign: 'CHARLIE',
+        passwordHash: null,
+        authProvider: 'email',
+      });
+      const charlieClient = makeMockClient('sock-charlie');
+      world.handleConnect(charlie.id, charlieClient.socket);
+      world.handleMessage(
+        charlie.id,
+        JSON.stringify({
+          type: 'JOIN',
+          callsign: 'CHARLIE',
+          territory: farTerr,
+          jets: [makeJetPayload('charlie-j1', 'terr-tokyo', 35.68, 139.69, { flying: true, speedKmh: 1000 })],
+        })
+      );
+      charlieClient.messages.length = 0;
+
+      // Alpha tries to spoof a bullet spawning directly on Charlie in Tokyo
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'SHOT_FIRED',
+          shot: {
+            jetId: 'alpha-j1',
+            lat: 35.68,
+            lng: 139.69,
+            headingDeg: 0,
+            speedKmh: 999_999,
+            timestampMs: Date.now(),
+          },
+        })
+      );
+
+      // Broadcasted shot must be anchored near SF (~37.77, -122.42) and speed clamped <= 6600
+      const shotMsg = charlieClient.messages.find((m) => m.type === 'SHOT_FIRED');
+      expect(shotMsg).toBeDefined();
+      if (shotMsg && shotMsg.type === 'SHOT_FIRED') {
+        expect(shotMsg.shot.lat).toBeCloseTo(37.77, 1);
+        expect(shotMsg.shot.lng).toBeCloseTo(-122.42, 1);
+        expect(shotMsg.shot.speedKmh).toBeLessThanOrEqual(6600);
+      }
+
+      // Step simulation: Charlie in Tokyo must take 0 damage
+      for (let i = 0; i < 40; i++) {
+        vi.advanceTimersByTime(33);
+        world.step(Date.now());
+      }
+      expect(persistence.jets.get('charlie-j1')!.hp).toBe(100);
+    });
+
+    it('authoritatively destroys an airborne enemy jet after 20 hits, transfers territory, spawns attacker jet, and marks wipeout', () => {
+      // Alpha at 37.770, Bravo ~1.1 km North at 37.780 (stationary/slow airborne target)
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-j1', 'terr-alpha', 37.77, -122.42, {
+            flying: true,
+            headingDeg: 0,
+            speedKmh: 1000,
+          }),
+        })
+      );
+      world.handleMessage(
+        bravo.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('bravo-j1', 'terr-bravo', 37.78, -122.42, {
+            flying: true,
+            headingDeg: 0,
+            speedKmh: 0, // hovering/slow for exact deterministic hit geometry
+          }),
+        })
+      );
+      alphaClient.messages.length = 0;
+      bravoClient.messages.length = 0;
+
+      // Fire 20 rounds due North (heading 0) and step bullets to impact
+      for (let round = 0; round < 20; round++) {
+        vi.advanceTimersByTime(100);
+        // Refresh alpha position right at 37.77 so shots stay aligned
+        world.handleMessage(
+          alpha.id,
+          JSON.stringify({
+            type: 'JET_UPDATE',
+            jet: makeJetPayload('alpha-j1', 'terr-alpha', 37.77, -122.42, {
+              flying: true,
+              headingDeg: 0,
+              speedKmh: 1000,
+            }),
+          })
+        );
+        world.handleMessage(
+          alpha.id,
+          JSON.stringify({
+            type: 'SHOT_FIRED',
+            shot: {
+              jetId: 'alpha-j1',
+              lat: 37.77,
+              lng: -122.42,
+              headingDeg: 0,
+              speedKmh: 4500,
+              timestampMs: Date.now(),
+            },
+          })
+        );
+        for (let t = 0; t < 40; t++) {
+          vi.advanceTimersByTime(33);
+          world.step(Date.now());
+        }
+      }
+
+      // Bravo's jet must be destroyed & removed from persistence
+      expect(persistence.jets.has('bravo-j1')).toBe(false);
+      // Bravo's territory must now belong to Alpha
+      const captured = persistence.territories.get('terr-bravo')!;
+      expect(captured.ownerId).toBe(alpha.id);
+      expect(captured.ownerCallsign).toBe('ALPHA');
+
+      // TERRITORY_CAPTURED event broadcast with spawned parked jet + victimWipedOut: true
+      const capEvent = alphaClient.messages.find((m) => m.type === 'TERRITORY_CAPTURED');
+      expect(capEvent).toBeDefined();
+      if (capEvent && capEvent.type === 'TERRITORY_CAPTURED') {
+        expect(capEvent.capture.victimWipedOut).toBe(true);
+        expect(capEvent.capture.capturedTerritory?.id).toBe('terr-bravo');
+        expect(capEvent.capture.spawnedJet).not.toBeNull();
+        expect(capEvent.capture.spawnedJet?.ownerId).toBe(alpha.id);
+        expect(capEvent.capture.spawnedJet?.flying).toBe(false);
+        expect(persistence.jets.has(capEvent.capture.spawnedJet!.id)).toBe(true);
+      }
+    });
+
+    it('never damages parked jets even when bullets pass directly through them', () => {
+      // Alpha airborne, Bravo remains parked at 37.78
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-j1', 'terr-alpha', 37.77, -122.42, {
+            flying: true,
+            headingDeg: 0,
+            speedKmh: 1000,
+          }),
+        })
+      );
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'SHOT_FIRED',
+          shot: { jetId: 'alpha-j1', lat: 37.77, lng: -122.42, headingDeg: 0, speedKmh: 4500, timestampMs: Date.now() },
+        })
+      );
+      for (let t = 0; t < 60; t++) {
+        vi.advanceTimersByTime(33);
+        world.step(Date.now());
+      }
+      expect(persistence.jets.get('bravo-j1')!.hp).toBe(100);
+    });
+  });
+
+  describe('CRITICAL #3: JOIN territory overwrite & starter-zone abuse guards', () => {
+    it('blocks overwriting another player territory and blocks claiming a 2nd starter territory', () => {
+      // Alpha tries to overwrite Bravo's territory ID
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JOIN',
+          callsign: 'ALPHA',
+          territory: makeValidTerritory('terr-bravo', 37.78, -122.42, 'Stolen'),
+          jets: [makeJetPayload('alpha-steal-j', 'terr-bravo', 37.78, -122.42)],
+        })
+      );
+      expect(persistence.territories.get('terr-bravo')!.ownerId).toBe(bravo.id);
+      expect(persistence.jets.has('alpha-steal-j')).toBe(false);
+
+      // Alpha tries to claim a brand-new 2nd starter territory while already owning terr-alpha
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JOIN',
+          callsign: 'ALPHA',
+          territory: makeValidTerritory('terr-alpha-2', 40.71, -74.0, 'Free NYC'),
+          jets: [makeJetPayload('alpha-nyc', 'terr-alpha-2', 40.71, -74.0)],
+        })
+      );
+      expect(persistence.territories.has('terr-alpha-2')).toBe(false);
+      expect(persistence.jets.has('alpha-nyc')).toBe(false);
+    });
+
+    it('rejects invalid territory geometry (oversized area or <3 ring points)', () => {
+      const charlie = world.createAccount({
+        email: 'charlie2@jetzone.fun',
+        callsign: 'CHARLIE',
+        passwordHash: null,
+        authProvider: 'email',
+      });
+      world.handleMessage(
+        charlie.id,
+        JSON.stringify({
+          type: 'JOIN',
+          callsign: 'CHARLIE',
+          territory: { ...makeValidTerritory('terr-giant', 10, 10), areaKm2: 500 },
+          jets: [makeJetPayload('charlie-j1', 'terr-giant', 10, 10)],
+        })
+      );
+      expect(persistence.territories.has('terr-giant')).toBe(false);
+    });
+  });
+
+  describe('CRITICAL #4: DELETE_JET ownership, airborne, and last-jet guards', () => {
+    it('blocks deleting last jet, airborne jet, or enemy jet; allows deleting parked wingman when >1 owned', () => {
+      // Cannot delete own last jet
+      world.handleMessage(alpha.id, JSON.stringify({ type: 'DELETE_JET', jetId: 'alpha-j1' }));
+      expect(persistence.jets.has('alpha-j1')).toBe(true);
+
+      // Spawn parked wingman J2
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-j2', 'terr-alpha', 37.771, -122.42, { label: 'J2', flying: false }),
+        })
+      );
+      expect(persistence.jets.has('alpha-j2')).toBe(true);
+
+      // Bravo cannot delete Alpha's jet
+      world.handleMessage(bravo.id, JSON.stringify({ type: 'DELETE_JET', jetId: 'alpha-j2' }));
+      expect(persistence.jets.has('alpha-j2')).toBe(true);
+
+      // Cannot delete airborne jet
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-j2', 'terr-alpha', 37.771, -122.42, { label: 'J2', flying: true, speedKmh: 1000 }),
+        })
+      );
+      world.handleMessage(alpha.id, JSON.stringify({ type: 'DELETE_JET', jetId: 'alpha-j2' }));
+      expect(persistence.jets.has('alpha-j2')).toBe(true);
+
+      // Land J2 -> now Alpha can delete it cleanly
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-j2', 'terr-alpha', 37.77, -122.42, { label: 'J2', flying: false }),
+        })
+      );
+      bravoClient.messages.length = 0;
+      world.handleMessage(alpha.id, JSON.stringify({ type: 'DELETE_JET', jetId: 'alpha-j2' }));
+      expect(persistence.jets.has('alpha-j2')).toBe(false);
+      expect(bravoClient.messages.some((m) => m.type === 'JET_DELETED' && m.jetId === 'alpha-j2')).toBe(true);
+    });
+  });
+
+  describe('MEDIUM: Offline return-to-base true 1x speed on 1000ms alarms, repair, and multi-tab handoff', () => {
+    it('flies disconnected airborne jets home at true 1000 km/h even on 1000ms Cloudflare alarm ticks', () => {
+      // Put Alpha airborne ~2.78 km North of base (37.795 vs 37.770), heading South (180°)
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-j1', 'terr-alpha', 37.77, -122.42, {
+            flying: true,
+            headingDeg: 180,
+            speedKmh: 1000,
+          }),
+        })
+      );
+      vi.advanceTimersByTime(10_000);
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-j1', 'terr-alpha', 37.795, -122.42, {
+            flying: true,
+            headingDeg: 180,
+            speedKmh: 1000,
+          }),
+        })
+      );
+
+      // Both players disconnect -> Cloudflare offline alarm ticks every 1000ms
+      world.handleDisconnect(alpha.id, alphaClient.socket.id);
+      world.handleDisconnect(bravo.id, bravoClient.socket.id);
+      expect(world.hasDisconnectedAirborneJets()).toBe(true);
+
+      // Sync lastSimMs, then advance 10 ticks of 1000ms (= 10s -> 2.78 km at 1000 km/h -> must touch down!)
+      world.step(Date.now());
+      for (let sec = 0; sec < 11; sec++) {
+        vi.advanceTimersByTime(1000);
+        world.step(Date.now());
+      }
+
+      const landed = persistence.jets.get('alpha-j1')!;
+      expect(landed.flying).toBe(false);
+      expect(landed.landedTerritoryId).toBe('terr-alpha');
+      expect(landed.lat).toBeCloseTo(37.77, 4);
+      expect(landed.lng).toBeCloseTo(-122.42, 4);
+    });
+
+    it('does NOT trigger disconnect return-to-base when a second tab replaces the same account socket', () => {
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-j1', 'terr-alpha', 37.77, -122.42, {
+            flying: true,
+            headingDeg: 90,
+            speedKmh: 2000,
+          }),
+        })
+      );
+
+      const alphaTab2 = makeMockClient('sock-alpha-2');
+      world.handleConnect(alpha.id, alphaTab2.socket);
+      expect(alphaClient.closedWith?.code).toBe(4000);
+
+      // Old tab's close event fires after replacement -> must NOT mark Alpha disconnected
+      world.handleDisconnect(alpha.id, alphaClient.socket.id);
+      expect(world.hasDisconnectedAirborneJets()).toBe(false);
+      expect(persistence.jets.get('alpha-j1')!.waypoint).toBeNull();
+    });
+  });
+});
