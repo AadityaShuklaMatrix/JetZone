@@ -19,6 +19,7 @@ export interface MultiplayerCallbacks {
   onTerritoryCaptured: (capture: NetTerritoryCapturedEvent) => void;
   onPlayerLeft: (playerId: string, onlineCount: number) => void;
   onStatusChange?: (connected: boolean) => void;
+  onSessionReplaced?: () => void;
 }
 
 export class MultiplayerClient {
@@ -27,7 +28,8 @@ export class MultiplayerClient {
   private reconnectTimer: number | null = null;
   private shouldReconnect = false;
   private connected = false;
-  private lastJoinPayload: Extract<ClientMessage, { type: 'JOIN' }> | null = null;
+  private replacedByOtherTab = false;
+  private pendingJoinPayload: Extract<ClientMessage, { type: 'JOIN' }> | null = null;
 
   public playerId = '';
   public callsign = 'PILOT';
@@ -40,8 +42,13 @@ export class MultiplayerClient {
     return this.connected;
   }
 
+  public isReplacedByOtherTab(): boolean {
+    return this.replacedByOtherTab;
+  }
+
   public connect(): void {
     this.shouldReconnect = true;
+    this.replacedByOtherTab = false;
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -54,7 +61,8 @@ export class MultiplayerClient {
 
   public disconnect(): void {
     this.shouldReconnect = false;
-    this.lastJoinPayload = null;
+    this.replacedByOtherTab = false;
+    this.pendingJoinPayload = null;
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -80,9 +88,12 @@ export class MultiplayerClient {
     ws.addEventListener('open', () => {
       if (this.ws !== ws) return;
       this.connected = true;
+      this.replacedByOtherTab = false;
       this.callbacks.onStatusChange?.(true);
-      if (this.lastJoinPayload) {
-        this.send(this.lastJoinPayload);
+      if (this.pendingJoinPayload) {
+        const queued = this.pendingJoinPayload;
+        this.pendingJoinPayload = null;
+        this.send(queued);
       }
     });
 
@@ -124,10 +135,19 @@ export class MultiplayerClient {
       }
     });
 
-    ws.addEventListener('close', () => {
+    ws.addEventListener('close', (event) => {
       if (this.ws !== ws) return;
       this.ws = null;
       this.connected = false;
+      if (event.code === 4000) {
+        // Another tab for this same account took over the live connection.
+        // Do NOT auto-reconnect in a loop; wait until the user chooses to resume here.
+        this.shouldReconnect = false;
+        this.replacedByOtherTab = true;
+        this.callbacks.onStatusChange?.(false);
+        this.callbacks.onSessionReplaced?.();
+        return;
+      }
       this.callbacks.onStatusChange?.(false);
       if (this.shouldReconnect) {
         this.reconnectTimer = window.setTimeout(() => this.openSocket(), 1500);
@@ -156,8 +176,12 @@ export class MultiplayerClient {
       territory,
       jets,
     };
-    this.lastJoinPayload = payload;
-    this.send(payload);
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.pendingJoinPayload = null;
+      this.send(payload);
+    } else {
+      this.pendingJoinPayload = payload;
+    }
   }
 
   public sendJetUpdate(jet: Omit<NetJetState, 'ownerId' | 'ownerCallsign'>): void {

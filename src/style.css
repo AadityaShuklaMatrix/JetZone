@@ -11,9 +11,18 @@ body,
   height: 100%;
   overflow: hidden;
   background: #d8e6df;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'SF Pro Display', 'SF Pro Text', 'SF Pro', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   user-select: none;
   -webkit-user-select: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
 }
 
 #flight-canvas {
@@ -704,4 +713,16 @@ body,
   background: rgba(153, 27, 27, 0.85);
   border-color: rgba(248, 113, 113, 0.6);
   color: #ffffff;
+}
+
+.session-replaced-card {
+  max-width: 380px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.session-replaced-card .respawn-title {
+  color: #7dd3fc;
 }

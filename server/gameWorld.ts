@@ -355,6 +355,9 @@ export class GameWorldCore {
     }
 
     const prev = this.connected.get(userId);
+    // Register the new socket BEFORE closing the old one so prev's close handler
+    // sees a different socketId and never triggers disconnect return-to-base.
+    this.connected.set(userId, socket);
     if (prev && prev.id !== socket.id) {
       try {
         prev.close?.(4000, 'Replaced by new session');
@@ -362,8 +365,6 @@ export class GameWorldCore {
         // Ignore
       }
     }
-
-    this.connected.set(userId, socket);
 
     const ownTerritories: NetTerritory[] = [];
     const otherTerritories: NetTerritory[] = [];
@@ -501,6 +502,12 @@ export class GameWorldCore {
 
       const joinedJets: NetJetState[] = [];
       for (const j of msg.jets) {
+        const existing = this.jets.get(j.id);
+        if (existing && existing.ownerId === account.id) {
+          // Never overwrite an already-persisted jet with a stale JOIN replay
+          joinedJets.push(existing);
+          continue;
+        }
         const stamped: NetJetState = {
           ...j,
           ownerId: account.id,

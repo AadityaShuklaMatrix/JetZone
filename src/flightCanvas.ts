@@ -1,5 +1,8 @@
-import { bearingAndDistanceKm, JetState } from './flightModel';
+import { bearingAndDistanceKm, CRUISE_SPEED_KMH, JetState } from './flightModel';
 import type { Bullet } from './weapons';
+
+const CANVAS_FONT_FAMILY =
+  "'SF Pro Text', 'SF Pro Display', 'SF Pro', -apple-system, BlinkMacSystemFont, sans-serif";
 
 export interface ScreenPoint {
   x: number;
@@ -342,6 +345,21 @@ export class FlightCanvasOverlay {
     return `${m}:${s.toString().padStart(2, '0')}`;
   }
 
+  private formatEta(distanceKm: number, speedKmh: number): string {
+    const effectiveSpeed = speedKmh > 10 ? speedKmh : CRUISE_SPEED_KMH;
+    const totalSec = Math.max(0, Math.round((distanceKm / effectiveSpeed) * 3600));
+    if (totalSec < 60) {
+      return `${totalSec}s`;
+    }
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    if (hrs > 0) {
+      return `${hrs}h ${mins.toString().padStart(2, '0')}m`;
+    }
+    return `${mins}m ${secs.toString().padStart(2, '0')}s`;
+  }
+
   private drawJetPath(ctx: CanvasRenderingContext2D): void {
     ctx.beginPath();
     ctx.moveTo(0, -21);
@@ -470,7 +488,8 @@ export class FlightCanvasOverlay {
 
     if (cursorWorld) {
       const { distanceKm } = bearingAndDistanceKm(jet.lat, jet.lng, cursorWorld.lat, cursorWorld.lng);
-      const label = `LOCK ${distanceKm.toFixed(1)} km`;
+      const eta = this.formatEta(distanceKm, jet.flying ? jet.speedKmh : CRUISE_SPEED_KMH);
+      const label = `LOCK ${distanceKm.toFixed(1)} km • ETA ${eta}`;
       this.drawPill(ctx, cursor.x + 14, cursor.y - 14, label, 'rgba(14, 165, 233, 0.75)', '#e0f2fe');
     }
 
@@ -548,12 +567,13 @@ export class FlightCanvasOverlay {
     ctx.fillStyle = '#ecfdf5';
     ctx.fill();
 
+    const eta = this.formatEta(distanceKm, jet.flying ? jet.speedKmh : CRUISE_SPEED_KMH);
     const label =
       wp.phase === 'landing'
-        ? `LANDING ${distanceKm.toFixed(1)} km`
+        ? `LANDING ${distanceKm.toFixed(1)} km • ETA ${eta}`
         : wp.phase === 'orbiting'
           ? `ORBIT ${wp.orbitRadiusKm} km`
-          : `TARGET ${distanceKm.toFixed(1)} km`;
+          : `TARGET ${distanceKm.toFixed(1)} km • ETA ${eta}`;
     this.drawPill(
       ctx,
       targetPos.x + 12,
@@ -574,7 +594,7 @@ export class FlightCanvasOverlay {
     borderColor: string,
     textColor: string
   ): void {
-    ctx.font = '600 10px system-ui, -apple-system, sans-serif';
+    ctx.font = `600 10px ${CANVAS_FONT_FAMILY}`;
     const metrics = ctx.measureText(text);
     const padX = 7;
     const boxW = metrics.width + padX * 2;
@@ -605,7 +625,7 @@ export class FlightCanvasOverlay {
     textColor: string
   ): void {
     ctx.save();
-    ctx.font = '600 10px system-ui, -apple-system, sans-serif';
+    ctx.font = `600 10px ${CANVAS_FONT_FAMILY}`;
     const metrics = ctx.measureText(text);
     const padX = 7;
     const boxW = metrics.width + padX * 2;
@@ -691,7 +711,7 @@ export class FlightCanvasOverlay {
         ctx.arc(p.x, p.y, sparkR, 0, Math.PI * 2);
         ctx.stroke();
 
-        ctx.font = '800 11px system-ui, -apple-system, sans-serif';
+        ctx.font = `800 11px ${CANVAS_FONT_FAMILY}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = `rgba(254, 202, 202, ${alpha.toFixed(3)})`;

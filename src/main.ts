@@ -92,6 +92,8 @@ const hudAmmo = document.getElementById('hud-ammo')!;
 const combatToast = document.getElementById('combat-toast')!;
 const respawnOverlay = document.getElementById('respawn-overlay')!;
 const respawnCountdownEl = document.getElementById('respawn-countdown')!;
+const sessionReplacedOverlay = document.getElementById('session-replaced-overlay')!;
+const btnResumeTab = document.getElementById('btn-resume-tab') as HTMLButtonElement;
 
 const btnCenterJet = document.getElementById('btn-center-jet')!;
 const centerLabel = document.getElementById('center-label')!;
@@ -165,6 +167,11 @@ function refreshTerritoryLayers(): void {
 function updateOnlineBadge(): void {
   if (!currentUser) {
     hudOnline.textContent = 'SIGN IN';
+    hudOnline.classList.remove('live');
+    return;
+  }
+  if (mp.isReplacedByOtherTab()) {
+    hudOnline.textContent = 'IN ANOTHER TAB';
     hudOnline.classList.remove('live');
     return;
   }
@@ -309,6 +316,7 @@ function hydrateLocalJetFromNet(net: NetJetState): LocalJet {
 
 const mp = new MultiplayerClient({
   onWelcome: (msg) => {
+    sessionReplacedOverlay.classList.add('hidden');
     serverOnlineCount = msg.onlineCount;
     hudPilot.textContent = msg.callsign;
     remoteTerritories.clear();
@@ -547,6 +555,10 @@ const mp = new MultiplayerClient({
     updateOnlineBadge();
   },
   onStatusChange: () => {
+    updateOnlineBadge();
+  },
+  onSessionReplaced: () => {
+    sessionReplacedOverlay.classList.remove('hidden');
     updateOnlineBadge();
   },
 });
@@ -849,11 +861,14 @@ function isTerritoryOccupiedByOtherJet(territoryId: string, ignoreJetId: string)
   );
 }
 
-function findClosestUnoccupiedOwnedTerritory(local: LocalJet): NetTerritory | null {
+function findClosestOwnedLandingTerritory(local: LocalJet): NetTerritory | null {
   let best: NetTerritory | null = null;
   let bestDist = Infinity;
   for (const terr of ownedTerritories.values()) {
-    if (isTerritoryOccupiedByOtherJet(terr.id, local.id)) continue;
+    const isHomeBase = terr.id === local.parentTerritoryId;
+    // A jet can always land at its own home base (even when sibling wingmen share it).
+    // Non-home pit-stop territories still require no other jet parked/landing there.
+    if (!isHomeBase && isTerritoryOccupiedByOtherJet(terr.id, local.id)) continue;
     const d = approxDistanceKm(local.jet.lat, local.jet.lng, terr.centerLat, terr.centerLng);
     if (d < bestDist) {
       bestDist = d;
@@ -874,9 +889,9 @@ function handleLandMainJet(): void {
     return;
   }
 
-  const target = findClosestUnoccupiedOwnedTerritory(main);
+  const target = findClosestOwnedLandingTerritory(main);
   if (!target) {
-    showCombatToast('No unoccupied owned territory available to land');
+    showCombatToast('No available owned territory to land');
     return;
   }
 
@@ -1056,6 +1071,7 @@ mapCanvas.addEventListener('pointerdown', (e) => {
 mapCanvas.addEventListener(
   'dblclick',
   (e) => {
+    if (targetingJetId) return;
     const rect = mapCanvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
@@ -1085,6 +1101,30 @@ mapCanvas.addEventListener('pointerup', (e) => {
   const rect = mapCanvas.getBoundingClientRect();
   const x = e.clientX - rect.left;
   const y = e.clientY - rect.top;
+
+  // When selecting a travel coordinate, lock the clicked point directly without
+  // accidentally selecting another jet rendered under the cursor.
+  if (targetingJetId) {
+    const now = performance.now();
+    // Ignore the second click of a double-click on the jet that just entered targeting mode
+    if (lastJetClickId === targetingJetId && now - lastJetClickMs < 360) {
+      return;
+    }
+    const targetLocal = ownedJets.find((j) => j.id === targetingJetId);
+    if (targetLocal) {
+      const dest = mapController.unproject(x, y);
+      const wasParked = !targetLocal.jet.flying;
+      setJetWaypoint(targetLocal.jet, dest.lat, dest.lng, 5);
+      sendLocalJetSnapshot(targetLocal, 0);
+      if (wasParked && targetLocal.id === mainJetId) {
+        updateFlightControlsUI();
+      }
+    }
+    targetingJetId = null;
+    updateCanvasCursor(x, y);
+    return;
+  }
+
   const hit = findOwnedJetAtScreen(x, y);
 
   if (hit) {
@@ -1107,22 +1147,6 @@ mapCanvas.addEventListener('pointerup', (e) => {
         cursorWorld = mapController.unproject(x, y);
       }
     }
-    updateCanvasCursor(x, y);
-    return;
-  }
-
-  if (targetingJetId) {
-    const targetLocal = ownedJets.find((j) => j.id === targetingJetId);
-    if (targetLocal) {
-      const dest = mapController.unproject(x, y);
-      const wasParked = !targetLocal.jet.flying;
-      setJetWaypoint(targetLocal.jet, dest.lat, dest.lng, 5);
-      sendLocalJetSnapshot(targetLocal, 0);
-      if (wasParked && targetLocal.id === mainJetId) {
-        updateFlightControlsUI();
-      }
-    }
-    targetingJetId = null;
     updateCanvasCursor(x, y);
   }
 });
@@ -1237,7 +1261,8 @@ function frame(nowMs: number): void {
     // Check landing arrival for jets on landing approach
     if (local.jet.flying && local.jet.landingTargetTerritoryId) {
       const targetTerr = ownedTerritories.get(local.jet.landingTargetTerritoryId);
-      if (!targetTerr || isTerritoryOccupiedByOtherJet(targetTerr.id, local.id)) {
+      const isHomeTarget = targetTerr?.id === local.parentTerritoryId;
+      if (!targetTerr || (!isHomeTarget && isTerritoryOccupiedByOtherJet(targetTerr.id, local.id))) {
         cancelJetLanding(local.jet);
         if (isMain) {
           showCombatToast('Landing aborted — territory unavailable');
@@ -1269,7 +1294,7 @@ function frame(nowMs: number): void {
       if (local.jet.pitStopTimerSec <= 0) {
         local.jet.pitStopTimerSec = null;
         const homeTerr = ownedTerritories.get(local.parentTerritoryId);
-        if (homeTerr && !isTerritoryOccupiedByOtherJet(homeTerr.id, local.id)) {
+        if (homeTerr) {
           setJetLandingTarget(local.jet, homeTerr.id, homeTerr.centerLat, homeTerr.centerLng);
         } else {
           takeOffJet(local.jet);
@@ -1510,6 +1535,7 @@ function resetToSignedOut(): void {
   targetingJetId = null;
   respawnCountdownSec = 0;
   respawnOverlay.classList.add('hidden');
+  sessionReplacedOverlay.classList.add('hidden');
   spawnModal.classList.add('hidden');
   btnSignOut.classList.add('hidden');
   authModal.classList.remove('hidden');
@@ -1568,6 +1594,12 @@ btnGoogleAuth.addEventListener('click', () => {
     return;
   }
   window.location.href = '/api/auth/google';
+});
+
+btnResumeTab.addEventListener('click', () => {
+  btnResumeTab.blur();
+  sessionReplacedOverlay.classList.add('hidden');
+  mp.connect();
 });
 
 btnSignOut.addEventListener('click', async () => {
