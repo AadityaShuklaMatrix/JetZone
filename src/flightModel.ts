@@ -266,12 +266,22 @@ export function stepJet(
   }
 
   // Smoothly blend speed toward active phase target (throttle + 1,000 km/h while boosting)
+  // On final landing approach (< 3 km from base center), slow to approach speed for a tight dead-center touchdown
+  let approachSpeedKmh: number | null = null;
+  if (jet.waypoint?.phase === 'landing' && turnAxis === 0) {
+    const distToBaseKm = bearingAndDistanceKm(jet.lat, jet.lng, jet.waypoint.lat, jet.waypoint.lng).distanceKm;
+    if (distToBaseKm < 3.0) {
+      approachSpeedKmh = Math.min(jet.throttleSpeedKmh, 750);
+    }
+  }
   const targetSpeedKmh =
-    jet.boostPhase === 'boosting'
-      ? jet.throttleSpeedKmh + BOOST_BONUS_KMH
-      : jet.boostPhase === 'cooldown'
-        ? COOLDOWN_SPEED_KMH
-        : jet.throttleSpeedKmh;
+    approachSpeedKmh !== null
+      ? approachSpeedKmh
+      : jet.boostPhase === 'boosting'
+        ? jet.throttleSpeedKmh + BOOST_BONUS_KMH
+        : jet.boostPhase === 'cooldown'
+          ? COOLDOWN_SPEED_KMH
+          : jet.throttleSpeedKmh;
   const speedBlend = 1 - Math.exp(-6 * dt);
   jet.speedKmh += (targetSpeedKmh - jet.speedKmh) * speedBlend;
   if (Math.abs(targetSpeedKmh - jet.speedKmh) < 1) {

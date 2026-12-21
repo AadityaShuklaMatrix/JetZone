@@ -21,7 +21,7 @@ import {
 } from './flightModel';
 import { FlightInput } from './flightInput';
 import { FlightCanvasOverlay, HitEffect, RenderJetItem, ScreenPoint } from './flightCanvas';
-import { buildMapSnappedTerritory, FALLBACK_REGIONS, isPointInRing } from './territoryRegion';
+import { buildMapSnappedTerritory, FALLBACK_REGIONS } from './territoryRegion';
 import {
   advanceCoords,
   Bullet,
@@ -1275,16 +1275,34 @@ btnUseGps.addEventListener('click', () => {
   }
   btnUseGps.disabled = true;
   gpsStatus.textContent = 'Requesting your location…';
-  navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      void establishHomeBase(pos.coords.latitude, pos.coords.longitude, 'My Location');
-    },
-    () => {
-      btnUseGps.disabled = false;
-      gpsStatus.textContent = 'Location access blocked — pick a region below.';
-    },
-    { enableHighAccuracy: false, timeout: 6000 }
-  );
+
+  const requestLocation = (attempt: number) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        gpsStatus.textContent = '';
+        void establishHomeBase(pos.coords.latitude, pos.coords.longitude, 'My Location');
+      },
+      (err) => {
+        // First cold query on Windows/Chrome often returns POSITION_UNAVAILABLE or TIMEOUT while warming up
+        if (err.code !== err.PERMISSION_DENIED && attempt === 1) {
+          gpsStatus.textContent = 'Locking onto your location…';
+          window.setTimeout(() => requestLocation(2), 400);
+          return;
+        }
+        btnUseGps.disabled = false;
+        if (err.code === err.PERMISSION_DENIED) {
+          gpsStatus.textContent = 'Location access blocked — allow location in your browser or pick a region below.';
+        } else if (err.code === err.TIMEOUT) {
+          gpsStatus.textContent = 'Location timed out — click again to retry or pick a region below.';
+        } else {
+          gpsStatus.textContent = 'Could not determine location — click again to retry or pick a region below.';
+        }
+      },
+      { enableHighAccuracy: false, timeout: 15000, maximumAge: 60_000 }
+    );
+  };
+
+  requestLocation(1);
 });
 
 updateCenterButton(true);
@@ -1615,8 +1633,10 @@ function frame(nowMs: number): void {
           targetTerr.centerLat,
           targetTerr.centerLng
         );
-        if (distKm <= 0.55 || isPointInRing(local.jet.lat, local.jet.lng, targetTerr.ring)) {
+        if (distKm <= 0.35) {
           const isHome = targetTerr.id === local.parentTerritoryId;
+          local.jet.lat = targetTerr.centerLat;
+          local.jet.lng = targetTerr.centerLng;
           landJetAtTerritory(local.jet, targetTerr.id, isHome);
           sendLocalJetSnapshot(local, 0);
           if (isMain) {

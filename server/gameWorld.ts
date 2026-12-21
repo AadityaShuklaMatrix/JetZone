@@ -72,7 +72,7 @@ const REPAIR_HP_PER_TICK = 5; // +10 HP/sec while landed
 const WIPEOUT_RESPAWN_DELAY_SEC = 15;
 const CRUISE_SPEED_KMH = 1000;
 const CRUISE_TURN_RATE_DEG_PER_SEC = 75;
-const LANDING_TOUCHDOWN_RADIUS_KM = 0.55;
+const LANDING_TOUCHDOWN_RADIUS_KM = 0.35;
 const AUTOPILOT_BROADCAST_MS = 250;
 const AUTOPILOT_PERSIST_MS = 2000;
 
@@ -118,21 +118,6 @@ function bearingDegBetween(fromLat: number, fromLng: number, toLat: number, toLn
   const avgLatRad = (((fromLat + toLat) * 0.5) * Math.PI) / 180;
   const dEast = shortestLngDelta(fromLng, toLng) * 111.32 * Math.max(0.1, Math.cos(avgLatRad));
   return wrapHeadingDeg((Math.atan2(dEast, dNorth) * 180) / Math.PI);
-}
-
-function isPointInRing(lat: number, lng: number, ring: [number, number][]): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const xi = ring[i][0];
-    const yi = ring[i][1];
-    const xj = ring[j][0];
-    const yj = ring[j][1];
-    const intersect =
-      yi > lat !== yj > lat &&
-      lng < ((xj - xi) * (lat - yi)) / (yj - yi + 1e-12) + xi;
-    if (intersect) inside = !inside;
-  }
-  return inside;
 }
 
 /** Minimum distance in km from point P to line segment A-B on local tangent plane */
@@ -775,11 +760,11 @@ export class GameWorldCore {
       jet.timestampMs = nowMs;
 
       const distToCenter = approxDistanceKm(jet.lat, jet.lng, home.centerLat, home.centerLng);
-      const insideHome =
-        distToCenter <= LANDING_TOUCHDOWN_RADIUS_KM ||
-        (home.ring.length >= 3 && isPointInRing(jet.lat, jet.lng, home.ring));
+      const reachedCenter = distToCenter <= LANDING_TOUCHDOWN_RADIUS_KM;
 
-      if (insideHome) {
+      if (reachedCenter) {
+        jet.lat = home.centerLat;
+        jet.lng = home.centerLng;
         jet.flying = false;
         jet.speedKmh = 0;
         jet.turnRateDegPerSec = 0;
