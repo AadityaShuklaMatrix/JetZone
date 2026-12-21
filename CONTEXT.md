@@ -15,7 +15,7 @@
 - `src/flightModel.ts`, `src/flightInput.ts`, `src/weapons.ts` — Pure jet flight physics (1,000–3,000 km/h throttle, +1,000 km/h 15s Hold-to-Boost, waypoint + 5 km orbit, landing autopilot) and tangent guns.
 - `src/authModal.ts`, `src/hudPanels.ts`, `src/main.ts` — Isolated UI controllers (`AuthModalController`, `HudPanelsController`) and slim Core Engine orchestrator (~950 lines).
 - `src/flightCanvas.ts`, `src/minimap.ts`, `src/mapController.ts`, `index.html`, `src/style.css` — 60 FPS HiDPI canvas overlay, zero-tile global radar minimap, and fast vector map.
-- `tests/` — **32 strict Vitest tests** (`flightModel`, `weapons`, `gameWorld.security`, `auth.security`) gating `npm run build`.
+- `tests/` — **34 strict Vitest tests** (`flightModel`, `weapons`, `gameWorld.security`, `auth.security`) gating `npm run build`.
 
 ## Game Safety Update Sprint — Detailed Summary (`v0.8-safe-baseline`)
 1. **Server Security, Anti-Cheat & Offline Physics (`master@bfd21eb`):**
@@ -34,11 +34,10 @@
 
 ## Current Project State & Git Status
 - **Branch:** `master` synced with `https://github.com/AadityaShuklaMatrix/JetZone.git`, safe baseline tagged `v0.8-safe-baseline`.
-- **Tactical HUD Redesign:** Categories 1 & 2 complete; Category 3 (Bottom Action Dock & Status Footer) is **next**, followed by Category 4 (On-Map Tactical Visuals).
-- **Dev server & build:** `npm run dev` at `http://127.0.0.1:5173/`; `npm test` (32 Vitest tests) and `npm run build` pass cleanly.
+- **Tactical HUD Redesign:** Categories 1, 2, & 3 complete (Category 3: chamfered hexagonal action dock, tactical scale bar, full-width status footer with live `PING`/`PONG` and rate-limited `CHAT` — `master@e9dbc30`); **Category 4 (On-Map Tactical Visuals)** is next.
+- **Dev server & build:** `npm run dev` at `http://127.0.0.1:5173/`; `npm test` (34 Vitest tests) and `npm run build` pass cleanly.
 
 ## Next Steps
-- Implement **Tactical HUD Redesign — Category 3** (Bottom Action Dock & Status Footer) and verify live before Category 4.
-- Implement **Tactical HUD Redesign — Category 4** (On-Map Tactical Visuals).
+- Implement **Tactical HUD Redesign — Category 4** (On-Map Tactical Visuals: translucent radial glow rings, crisp callsign pills + HP bars, red nested diamond lock reticle, dashed threat/target lines) and verify live.
 - Implement **Pre-M9 Polish, Juice, Audio & Retention** (Web Audio SFX, contrails/explosions/screen shake, 1-click guest flight + challenge links).
 - Deploy to Cloudflare (`npm run deploy`), then start **Milestone 9** (Missiles & Active Combat Rules).
