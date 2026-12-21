@@ -24,13 +24,16 @@
   - Category 2 (Floating Side Panels) — next.
   - Category 3 (Bottom Action Dock & Status Footer) — pending.
   - Category 4 (On-Map Tactical Visuals) — pending.
+- **Pre-M8 Polish, Juice, Audio & Retention Track (Planned):**
+  - Game feel ("juice": contrails, muzzle flashes, hit sparks, explosions, screen shake), Web Audio SFX (guns, boost, lock ping, capture fanfare), zero-friction guest flight + shareable "Challenge a Friend" links.
+  - Guided by local skills (`game-ui-ux`, `game-feel`, `audio-design`, `create-game-assets`, `game-visuals`), open-source refs (`arwes/arwes`, `rizznme/cosmic-ui`, `DavidHDev/canvas-ui`, `openfrontio/OpenFrontIO`), and `gameuidatabase.com` / *The Gamer's Brain*.
 - **Dev server:** `npm run dev` at `http://127.0.0.1:5173/`; `npm run build` (client + Worker typecheck + Vite bundle) passes cleanly.
 
 ## Git Status
 - **Branch:** `master` synced with `https://github.com/AadityaShuklaMatrix/JetZone.git`.
 
 ## Next Steps
-- Complete & verify **Tactical HUD Redesign** categories 1 → 4 one by one, showing the current state after each category.
+- Complete & verify **Tactical HUD Redesign** categories 2 → 4 one by one, showing the current state after each category.
+- Implement **Polish, Juice, Audio & Retention Upgrades** (Web Audio SFX, combat juice/contrails, guest play + friend challenge links).
 - Deploy to Cloudflare with `npm run deploy` (after clearing any conflicting DNS record for `jetzone.fun`).
 - **Milestone 9 (Missiles & Active Combat Rules):** Add tracking missiles (`4` capacity, `+1/20s`, `35 HP`, `15 km`, `±15°` cone) and `30s` Active Combat timer.
-- **Milestone 10 (Leave & Disconnect Rules — Combat Forfeit):** Forfeit main jet's territory to the last living combatant on combat disconnect/leave.
