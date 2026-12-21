@@ -5,34 +5,40 @@
 
 ## Key Files
 - `docs/superpowers/plans/2026-12-20-globejet.md` — Plain-English 13-milestone plan (Git commits compulsory).
-- `docs/superpowers/plans/GameSafetyUpdateSprint.md` — 4-step hardening sprint (completed & tagged `v0.8-safe-baseline`).
+- `docs/superpowers/plans/GameSafetyUpdateSprint.md` — Completed 4-step hardening sprint with every fixed flaw marked `[x]` and linked to its `master` commit hash (tagged `v0.8-safe-baseline`).
 - `docs/superpowers/specs/2026-12-20-globejet-design.md` — Full gameplay and rules specification.
-- `AGENTS.md` & `GEMINI.md` — 100k-concurrent-player scale rules, strict exhaustive testing rules, and MapLibre 60 FPS guardrails.
-- `server/gameWorld.ts` — Hardened, runtime-agnostic game simulation (`GameWorldCore`): accounts (`O(1)` `accountsByGoogleSub`), sessions, strict `JOIN`/`JET_UPDATE`/`SHOT_FIRED` validation, `33ms` combat (`5 HP/hit`), `TERRITORY_CAPTURED`, `+10 HP/s` repair, and true-speed offline return-to-base autopilot.
-- `server/auth.ts` — Web Crypto API auth (`PBKDF2-SHA256`, `HttpOnly` cookies, Google OAuth 2.0, `Origin` checks, login/register rate limiting, safe Google/email linking).
-- `server/wsPlugin.ts` & `worker/index.ts` & `wrangler.jsonc` — Local Vite WS/auth plugin (`data/local-world.json`) and Cloudflare Worker + SQLite Durable Object (`GameWorld`) configured for `jetzone.fun` (`64 KB` WS cap, `Origin` checks, expired-session pruning).
+- `AGENTS.md` & `GEMINI.md` — 100k-concurrent-player scale rules, strict exhaustive testing rules, plan/fix commit-hash tracking rule, and MapLibre 60 FPS guardrails.
+- `server/gameWorld.ts` — Hardened, runtime-agnostic game simulation (`GameWorldCore`): accounts (`O(1)` `accountsByGoogleSub`), sessions, $O(1)$ per-socket WebSocket flood rate limiter (`60` burst, `40/s` refill, `4008` kick), strict `JOIN`/`JET_UPDATE`/`SHOT_FIRED`/`DELETE_JET` validation, `33ms` combat (`5 HP/hit`), `TERRITORY_CAPTURED`, `+10 HP/s` repair, and true-speed offline return-to-base autopilot.
+- `server/auth.ts` — Web Crypto API auth (`PBKDF2-SHA256`, `HttpOnly` cookies, Google OAuth 2.0, `Origin` checks, `429` login/register rate limiting, safe `googleSub`/email linking).
+- `server/wsPlugin.ts`, `worker/index.ts`, `wrangler.jsonc` — Local Vite WS/auth plugin (`data/local-world.json`) and Cloudflare Worker + SQLite Durable Object (`GameWorld`) configured for `jetzone.fun` (`64 KB` WS cap, `Origin` checks, expired-session pruning).
 - `src/netProtocol.ts`, `src/multiplayerClient.ts`, `src/territoryRegion.ts` — Shared network types, authenticated WS client, and natural ~24–26 km² territory ray-snapper.
 - `src/flightModel.ts`, `src/flightInput.ts`, `src/weapons.ts` — Pure jet flight physics (1,000–3,000 km/h throttle, +1,000 km/h 15s Hold-to-Boost, waypoint + 5 km orbit, landing autopilot) and tangent guns.
-- `src/authModal.ts`, `src/hudPanels.ts` — Isolated UI controllers for Sign-In / Register / Google OAuth modal and all HUD panels.
-- `src/main.ts`, `src/flightCanvas.ts`, `src/minimap.ts`, `src/mapController.ts`, `index.html`, `src/style.css` — Thin Core Engine orchestrator, 60 FPS HiDPI canvas overlay, zero-tile global radar minimap, and fast vector map.
-- `tests/` — 29 strict Vitest tests (`flightModel`, `weapons`, `gameWorld.security`, `auth.security`) gating `npm run build`.
+- `src/authModal.ts`, `src/hudPanels.ts`, `src/main.ts` — Isolated UI controllers (`AuthModalController`, `HudPanelsController`) and slim Core Engine orchestrator (~950 lines).
+- `src/flightCanvas.ts`, `src/minimap.ts`, `src/mapController.ts`, `index.html`, `src/style.css` — 60 FPS HiDPI canvas overlay, zero-tile global radar minimap, and fast vector map.
+- `tests/` — **32 strict Vitest tests** (`flightModel`, `weapons`, `gameWorld.security`, `auth.security`) gating `npm run build`.
 
-## Current Project State
-- **Milestones 1–8 Complete & Verified Live:** Secure persistent accounts, natural territories, dogfighting, capture, fleet controls, and Cloudflare Workers + SQLite Durable Object setup.
-- **Game Safety Update Sprint — COMPLETE (`v0.8-safe-baseline`):**
-  - Steps 1–4 all verified live (hardened server/auth, 29 strict Vitest tests gating builds, modular `authModal.ts` + `hudPanels.ts` + slim `main.ts`, full 8-point live playtest with 0 console/network errors, tagged `v0.8-safe-baseline`).
-- **Tactical HUD Redesign (4 Staged Categories — Ready to Resume):**
-  - Category 1 (Top Command Bar) & Category 2 (Floating Side Panels + Other Planes fleet list + parked-plane delete + `50 km` minimap zoom) — **done & verified live**.
-  - Category 3 (Bottom Action Dock & Status Footer) — **next**.
-  - Category 4 (On-Map Tactical Visuals) — pending.
-- **Pre-M9 Polish, Juice, Audio & Retention Track (Planned):**
-  - Contrails, muzzle flashes, hit sparks, explosions, screen shake, Web Audio SFX, zero-friction guest flight + shareable "Challenge a Friend" links.
-- **Dev server & build:** `npm run dev` at `http://127.0.0.1:5173/`; `npm test` (29 Vitest tests) and `npm run build` (tests + client/Worker typecheck + Vite bundle) pass cleanly.
+## Game Safety Update Sprint — Detailed Summary (`v0.8-safe-baseline`)
+1. **Server Security, Anti-Cheat & Offline Physics (`master@bfd21eb`):**
+   - Locked down `JET_UPDATE` (no fake airborne spawns, 6-jet cap, speed `<= 4,200 km/h`, turn `<= 150°/s`, teleport rejection, HP read-only), `JOIN` (no territory stealing, no extra starter zones, valid geometry), `SHOT_FIRED` (ownership, airborne check, `80ms` fire-rate limit, server 40-round ammo + 10s refill, server-anchored bullet origin), and `DELETE_JET` (no enemy, airborne, or last-jet deletion).
+   - Added `Origin` checks on `/ws` and `POST /api/auth/*` (CSWSH/CSRF defense), `429` rate limiting on login/register, `O(1)` `googleSub` indexing to block unverified email/Google account takeover, `64 KB` WS message cap, expired SQLite session pruning, and true 1× offline return-to-base speed on Cloudflare's `1000ms` alarm.
+2. **Automated Safety Test Suite (`master@075d304`):**
+   - Added Vitest (`npm test`) gating `npm run build` (`vitest run && tsc --noEmit && tsc -p tsconfig.worker.json && vite build`).
+   - Added `AGENTS.md` 100k-player performance rule and strict exhaustive testing rule.
+3. **O(1) WebSocket Flood Protection & Adversarial Stress Tests (`master@dddbe01`):**
+   - Added per-socket token-bucket rate limiter (`60` burst, `40/s` refill, `30` violations → kick `4008`) in `GameWorldCore.handleMessage()` **before** `JSON.parse()`, with extra penalties for malformed JSON and `>64 KB` frames and immediate $O(1)$ drop once disconnected.
+   - Added 3 adversarial stress tests (5,000-packet `JET_UPDATE` burst, 200 malformed + 50 oversized garbage frames, and 5s sustained 20/s normal gameplay) bringing the suite to **32/32 passing tests**.
+4. **Modular Client Refactor (`master@d94cd0d`):**
+   - Split 78 KB `src/main.ts` into `src/authModal.ts`, `src/hudPanels.ts` (in-place DOM fleet rows + signature-checked leaderboard), and slim `src/main.ts` (~950 lines), preserving all `GEMINI.md` MapLibre 60 FPS guardrails.
+5. **Live Verification & Baseline Tag (`master@bb9d626`, refreshed after `master@dddbe01`):**
+   - Verified end-to-end in live browser (`1280×800`, 0 console/page/network errors) across login, takeoff, boost, throttle, firing, minimap `50 km` zoom + recenter, landing approach, wingman add/delete, and reload persistence.
 
-## Git Status
+## Current Project State & Git Status
 - **Branch:** `master` synced with `https://github.com/AadityaShuklaMatrix/JetZone.git`, safe baseline tagged `v0.8-safe-baseline`.
+- **Tactical HUD Redesign:** Categories 1 & 2 complete; Category 3 (Bottom Action Dock & Status Footer) is **next**, followed by Category 4 (On-Map Tactical Visuals).
+- **Dev server & build:** `npm run dev` at `http://127.0.0.1:5173/`; `npm test` (32 Vitest tests) and `npm run build` pass cleanly.
 
 ## Next Steps
-- Resume **Tactical HUD Redesign** Category 3 (Bottom Action Dock & Status Footer) and Category 4 (On-Map Tactical Visuals), showing the live state after each category.
-- Implement **Polish, Juice, Audio & Retention Upgrades** (Web Audio SFX, combat juice/contrails, guest play + friend challenge links).
-- Deploy to Cloudflare with `npm run deploy`, then start **Milestone 9** (Missiles & Active Combat Rules).
+- Implement **Tactical HUD Redesign — Category 3** (Bottom Action Dock & Status Footer) and verify live before Category 4.
+- Implement **Tactical HUD Redesign — Category 4** (On-Map Tactical Visuals).
+- Implement **Pre-M9 Polish, Juice, Audio & Retention** (Web Audio SFX, contrails/explosions/screen shake, 1-click guest flight + challenge links).
+- Deploy to Cloudflare (`npm run deploy`), then start **Milestone 9** (Missiles & Active Combat Rules).
