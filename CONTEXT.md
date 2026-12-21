@@ -18,13 +18,19 @@
 
 ## Current Project State
 - **Milestones 1–8 Complete & Verified Live:**
-  - **M8 (Accounts, Persistent World & Cloudflare Hosting):** Secure email/password auth + Google/Gmail OAuth support, `HttpOnly` session cookies, persistent territories & jets restored on login, server-side disconnect return-to-base landing autopilot, and Cloudflare Worker + SQLite Durable Object (`wrangler deploy --dry-run` verified at 10.3 KiB gzipped).
+  - **M8 (Accounts, Persistent World & Cloudflare Hosting):** Secure email/password auth + Google/Gmail OAuth support, `HttpOnly` session cookies, persistent territories & jets restored on login, server-side disconnect return-to-base landing autopilot, and Cloudflare Worker + SQLite Durable Object (`wrangler.jsonc` ready for `jetzone.fun`).
+- **Tactical HUD Redesign (4 Staged Categories — In Progress):**
+  - Category 1 (Top Command Bar) — **done & verified live** (JetZone logo + online status, scrolling compass tape, live clock/UTC, settings popover, telemetry toggle, sign-out icon).
+  - Category 2 (Floating Side Panels) — next.
+  - Category 3 (Bottom Action Dock & Status Footer) — pending.
+  - Category 4 (On-Map Tactical Visuals) — pending.
 - **Dev server:** `npm run dev` at `http://127.0.0.1:5173/`; `npm run build` (client + Worker typecheck + Vite bundle) passes cleanly.
 
 ## Git Status
 - **Branch:** `master` synced with `https://github.com/AadityaShuklaMatrix/JetZone.git`.
 
 ## Next Steps
-- Deploy to Cloudflare with `npm run deploy` (and optionally set `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` via `npx wrangler secret put` for Gmail Sign-In).
-- **Milestone 9 (Missiles & Active Combat Rules):** Add tracking missiles (`4` capacity, `+1/20s`, `35 HP`, `15 km`, `±15°` cone) and `30s` Active Combat timer (blocks `LAND` while in active combat).
-- **Milestone 10 (Leave & Disconnect Rules — Combat Forfeit):** Extend disconnect/leave so leaving during active combat forfeits the main jet's territory to the last living opponent in the 30s combat log.
+- Complete & verify **Tactical HUD Redesign** categories 1 → 4 one by one, showing the current state after each category.
+- Deploy to Cloudflare with `npm run deploy` (after clearing any conflicting DNS record for `jetzone.fun`).
+- **Milestone 9 (Missiles & Active Combat Rules):** Add tracking missiles (`4` capacity, `+1/20s`, `35 HP`, `15 km`, `±15°` cone) and `30s` Active Combat timer.
+- **Milestone 10 (Leave & Disconnect Rules — Combat Forfeit):** Forfeit main jet's territory to the last living combatant on combat disconnect/leave.

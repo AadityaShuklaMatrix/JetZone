@@ -80,7 +80,18 @@ const btnUseGps = document.getElementById('btn-use-gps') as HTMLButtonElement;
 const gpsStatus = document.getElementById('gps-status')!;
 const regionGrid = document.getElementById('region-grid')!;
 
+const hudTopLeft = document.getElementById('hud-top-left')!;
 const hudOnline = document.getElementById('hud-online')!;
+const hudOnlineDot = document.getElementById('hud-online-dot')!;
+const cmdCompassBtn = document.getElementById('cmd-compass-btn') as HTMLButtonElement;
+const cmdCompassTape = document.getElementById('cmd-compass-tape')!;
+const cmdClockTime = document.getElementById('cmd-clock-time')!;
+const cmdClockTz = document.getElementById('cmd-clock-tz')!;
+const btnCmdSettings = document.getElementById('btn-cmd-settings') as HTMLButtonElement;
+const btnCmdStats = document.getElementById('btn-cmd-stats') as HTMLButtonElement;
+const cmdSettingsPopover = document.getElementById('cmd-settings-popover')!;
+const popRecenter = document.getElementById('pop-recenter') as HTMLButtonElement;
+const popToggleOrientation = document.getElementById('pop-toggle-orientation') as HTMLButtonElement;
 const hudPilot = document.getElementById('hud-pilot')!;
 const hudZones = document.getElementById('hud-zones')!;
 const hudJet = document.getElementById('hud-jet')!;
@@ -164,26 +175,92 @@ function refreshTerritoryLayers(): void {
   hudZones.textContent = String(ownedTerritories.size);
 }
 
+const COMPASS_PX_PER_DEG = 3;
+const COMPASS_LABELS: Record<number, string> = {
+  0: 'N',
+  45: 'NE',
+  90: 'E',
+  135: 'SE',
+  180: 'S',
+  225: 'SW',
+  270: 'W',
+  315: 'NW',
+};
+
+function initCompassTape(): void {
+  const frag = document.createDocumentFragment();
+  for (let deg = -180; deg <= 540; deg += 5) {
+    const wrapped = ((deg % 360) + 360) % 360;
+    const isMajor = wrapped % 15 === 0;
+    const labelText = COMPASS_LABELS[wrapped];
+    const x = (deg + 180) * COMPASS_PX_PER_DEG;
+
+    const tick = document.createElement('div');
+    tick.className = isMajor ? 'cmd-tick major' : 'cmd-tick';
+    tick.style.left = `${x}px`;
+    frag.appendChild(tick);
+
+    if (labelText) {
+      const label = document.createElement('span');
+      const isCardinal = wrapped % 90 === 0;
+      label.className = isCardinal ? 'cmd-tick-label cardinal' : 'cmd-tick-label';
+      label.textContent = labelText;
+      label.style.left = `${x}px`;
+      frag.appendChild(label);
+    }
+  }
+  cmdCompassTape.appendChild(frag);
+}
+
+function updateCompassTape(headingDeg: number): void {
+  const h = wrapHeadingDeg(headingDeg);
+  const x = (h + 180) * COMPASS_PX_PER_DEG;
+  cmdCompassTape.style.transform = `translate3d(${(-x).toFixed(1)}px, 0, 0)`;
+}
+
+function updateCommandClock(): void {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  cmdClockTime.textContent = `${hh}:${mm}`;
+
+  const offsetMin = -now.getTimezoneOffset();
+  const sign = offsetMin >= 0 ? '+' : '-';
+  const absMin = Math.abs(offsetMin);
+  const tzH = Math.floor(absMin / 60);
+  const tzM = absMin % 60;
+  cmdClockTz.textContent =
+    tzM === 0 ? `UTC${sign}${tzH}` : `UTC${sign}${tzH}:${String(tzM).padStart(2, '0')}`;
+}
+
 function updateOnlineBadge(): void {
+  hudOnlineDot.classList.remove('live', 'warn');
+  hudOnline.classList.remove('live');
   if (!currentUser) {
     hudOnline.textContent = 'SIGN IN';
-    hudOnline.classList.remove('live');
     return;
   }
   if (mp.isReplacedByOtherTab()) {
     hudOnline.textContent = 'IN ANOTHER TAB';
-    hudOnline.classList.remove('live');
+    hudOnlineDot.classList.add('warn');
     return;
   }
   if (!mp.isConnected()) {
     hudOnline.textContent = 'CONNECTING…';
-    hudOnline.classList.remove('live');
+    hudOnlineDot.classList.add('warn');
     return;
   }
   const totalOnline = Math.max(1, serverOnlineCount);
-  hudOnline.textContent = `LIVE • ${totalOnline} ONLINE`;
+  const unit = totalOnline === 1 ? 'PLAYER' : 'PLAYERS';
+  hudOnline.textContent = `ONLINE • ${totalOnline} ${unit}`;
   hudOnline.classList.add('live');
+  hudOnlineDot.classList.add('live');
 }
+
+initCompassTape();
+updateCompassTape(0);
+updateCommandClock();
+window.setInterval(updateCommandClock, 10_000);
 
 function updateCenterButton(following: boolean): void {
   if (following) {
@@ -1431,11 +1508,13 @@ function frame(nowMs: number): void {
         ? `${main.gun.ammo}/${main.gun.maxAmmo} (+10 in ${Math.ceil(main.gun.refillTimerSec)}s)`
         : `${main.gun.ammo}/${main.gun.maxAmmo}`;
     compassArrow.style.transform = `rotate(${-cameraBearingDeg}deg)`;
+    updateCompassTape(jet.headingDeg);
     updateFireButton(main);
     updateBoostButton(main);
     updateLandButton(main);
   } else {
     cameraBearingDeg = mapController.getBearing();
+    updateCompassTape(cameraBearingDeg);
     if (respawnCountdownSec > 0) {
       hudState.textContent = `RESPAWN ${Math.ceil(respawnCountdownSec)}s`;
       hudJet.textContent = '0';
@@ -1604,6 +1683,7 @@ btnResumeTab.addEventListener('click', () => {
 
 btnSignOut.addEventListener('click', async () => {
   btnSignOut.blur();
+  cmdSettingsPopover.classList.add('hidden');
   try {
     await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
   } catch {
@@ -1611,6 +1691,53 @@ btnSignOut.addEventListener('click', async () => {
   }
   resetToSignedOut();
   showCombatToast('Signed out — any airborne jets are flying back to base to land.');
+});
+
+cmdCompassBtn.addEventListener('click', () => {
+  cmdCompassBtn.blur();
+  mapController.toggleMode();
+  updateOrientationButton();
+});
+
+btnCmdSettings.addEventListener('click', (e) => {
+  e.stopPropagation();
+  btnCmdSettings.blur();
+  const isOpen = !cmdSettingsPopover.classList.toggle('hidden');
+  btnCmdSettings.classList.toggle('active', isOpen);
+});
+
+btnCmdStats.addEventListener('click', () => {
+  btnCmdStats.blur();
+  const hidden = hudTopLeft.classList.toggle('hidden');
+  btnCmdStats.classList.toggle('active', !hidden);
+});
+
+popRecenter.addEventListener('click', () => {
+  popRecenter.blur();
+  recenterOnJet();
+  cmdSettingsPopover.classList.add('hidden');
+  btnCmdSettings.classList.remove('active');
+});
+
+popToggleOrientation.addEventListener('click', () => {
+  popToggleOrientation.blur();
+  mapController.toggleMode();
+  updateOrientationButton();
+  cmdSettingsPopover.classList.add('hidden');
+  btnCmdSettings.classList.remove('active');
+});
+
+document.addEventListener('click', (e) => {
+  if (cmdSettingsPopover.classList.contains('hidden')) return;
+  const target = e.target as Node | null;
+  if (
+    target &&
+    !cmdSettingsPopover.contains(target) &&
+    !btnCmdSettings.contains(target)
+  ) {
+    cmdSettingsPopover.classList.add('hidden');
+    btnCmdSettings.classList.remove('active');
+  }
 });
 
 async function bootstrapAuth(): Promise<void> {
