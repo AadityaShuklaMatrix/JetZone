@@ -109,6 +109,10 @@ export type ClientMessage =
   | {
       type: 'SHOT_FIRED';
       shot: Omit<NetShotEvent, 'ownerId'>;
+    }
+  | {
+      type: 'DELETE_JET';
+      jetId: string;
     };
 
 export type ServerMessage =
@@ -151,6 +155,11 @@ export type ServerMessage =
   | {
       type: 'TERRITORY_CAPTURED';
       capture: NetTerritoryCapturedEvent;
+    }
+  | {
+      type: 'JET_DELETED';
+      jetId: string;
+      ownerId: string;
     }
   | {
       type: 'PLAYER_LEFT';

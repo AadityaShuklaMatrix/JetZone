@@ -196,6 +196,7 @@ export class GameWorldCore {
       this.territories.set(terr.id, terr);
     }
     for (const jet of snap.jets) {
+      jet.pitStopTimerSec = null;
       this.jets.set(jet.id, jet);
     }
   }
@@ -556,6 +557,23 @@ export class GameWorldCore {
         maxRangeKm: BULLET_MAX_RANGE_KM,
         damage: BULLET_DAMAGE,
       });
+    } else if (msg.type === 'DELETE_JET') {
+      const jet = this.jets.get(msg.jetId);
+      if (!jet || jet.ownerId !== account.id || jet.flying) return;
+
+      let ownedCount = 0;
+      for (const j of this.jets.values()) {
+        if (j.ownerId === account.id) ownedCount++;
+      }
+      if (ownedCount <= 1) return;
+
+      this.jets.delete(jet.id);
+      this.persistence.deleteJet(jet.id);
+      this.broadcastExcept(account.id, {
+        type: 'JET_DELETED',
+        jetId: jet.id,
+        ownerId: account.id,
+      });
     }
   }
 
@@ -766,7 +784,7 @@ export class GameWorldCore {
         jet.turnRateDegPerSec = 0;
         jet.waypoint = null;
         jet.landedTerritoryId = home.id;
-        jet.pitStopTimerSec = home.id === jet.parentTerritoryId ? null : 600;
+        jet.pitStopTimerSec = null;
         this.persistence.saveJet(jet);
         this.broadcastAll({ type: 'JET_STATE', jet });
       } else {

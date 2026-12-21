@@ -107,6 +107,7 @@ const hudJet = document.getElementById('hud-jet')!;
 const hudHp = document.getElementById('hud-hp')!;
 const hudHpFill = document.getElementById('hud-hp-fill')!;
 const hudStatusDot = document.getElementById('hud-status-dot')!;
+const btnDeleteJet = document.getElementById('btn-delete-jet') as HTMLButtonElement;
 const hudJetIcon = document.getElementById('hud-jet-icon')!;
 const hudState = document.getElementById('hud-state')!;
 const hudSpeed = document.getElementById('hud-speed')!;
@@ -329,7 +330,7 @@ function formatJetShortState(jet: JetState): { text: string; parked: boolean; do
   let dot: 'online' | 'warn' | 'danger' | 'idle' = 'idle';
   if (hpRatio <= 0.3 || jet.boostPhase === 'cooldown') {
     dot = 'danger';
-  } else if (jet.boostPhase === 'boosting' || jet.waypoint?.phase === 'landing' || (jet.pitStopTimerSec !== null && jet.pitStopTimerSec > 0)) {
+  } else if (jet.boostPhase === 'boosting' || jet.waypoint?.phase === 'landing') {
     dot = 'warn';
   } else if (jet.flying) {
     dot = 'online';
@@ -337,9 +338,6 @@ function formatJetShortState(jet: JetState): { text: string; parked: boolean; do
 
   if (!jet.flying) {
     if (jet.hp < jet.maxHp) return { text: 'REPAIRING', parked: true, dot };
-    if (jet.pitStopTimerSec !== null && jet.pitStopTimerSec > 0) {
-      return { text: `PIT ${formatMMSS(jet.pitStopTimerSec)}`, parked: true, dot };
-    }
     return { text: 'PARKED', parked: true, dot };
   }
   if (jet.waypoint?.phase === 'landing') return { text: 'LANDING', parked: false, dot };
@@ -348,6 +346,57 @@ function formatJetShortState(jet: JetState): { text: string; parked: boolean; do
   if (jet.waypoint?.phase === 'orbiting') return { text: 'ORBITING', parked: false, dot };
   if (jet.waypoint?.phase === 'enroute') return { text: 'AUTOPILOT', parked: false, dot };
   return { text: 'AIRBORNE', parked: false, dot };
+}
+
+function createDeleteTrashSvg(): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute(
+    'd',
+    'M2.5 4.2h11M5.8 4.2V2.9a.7.7 0 0 1 .7-.7h3a.7.7 0 0 1 .7.7v1.3M12 4.2l-.6 8.3a1.2 1.2 0 0 1-1.2 1.1H5.8a1.2 1.2 0 0 1-1.2-1.1L4 4.2'
+  );
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.35');
+  path.setAttribute('stroke-linecap', 'round');
+  path.setAttribute('stroke-linejoin', 'round');
+  svg.appendChild(path);
+  return svg;
+}
+
+function deleteParkedJet(jetId: string): void {
+  const idx = ownedJets.findIndex((j) => j.id === jetId);
+  if (idx < 0) return;
+  const target = ownedJets[idx];
+  if (target.jet.flying) {
+    showCombatToast(`Land ${target.label} before deleting it`);
+    return;
+  }
+  if (ownedJets.length <= 1) {
+    showCombatToast('Cannot delete your last plane');
+    return;
+  }
+
+  ownedJets.splice(idx, 1);
+  if (targetingJetId === target.id) {
+    targetingJetId = null;
+  }
+  const wasMain = mainJetId === target.id;
+  if (wasMain) {
+    mainJetId = ownedJets[0]?.id ?? null;
+  }
+
+  mp.sendDeleteJet(target.id);
+  updateFlightControlsUI();
+  updateFleetList(performance.now(), true);
+  updateLeaderboard(performance.now(), true);
+  if (wasMain && mainJetId) {
+    recenterOnJet();
+  }
+  showCombatToast(`🗑 Deleted parked plane ${target.label}`);
 }
 
 function updateFleetList(nowMs: number, force = false): void {
@@ -369,7 +418,7 @@ function updateFleetList(nowMs: number, force = false): void {
   fleetListCard.classList.remove('hidden');
   fleetCountEl.textContent = String(others.length);
 
-  // Reuse existing buttons in place when the list of IDs hasn't changed so clicks never drop at 60 FPS
+  // Reuse existing rows in place when the list of IDs hasn't changed so clicks never drop at 60 FPS
   const currentIds = Array.from(fleetListEl.children).map((el) => (el as HTMLElement).dataset.jetId ?? '');
   const nextIds = others.map((j) => j.id);
   const structureChanged =
@@ -378,11 +427,14 @@ function updateFleetList(nowMs: number, force = false): void {
   if (structureChanged) {
     fleetListEl.innerHTML = '';
     for (const item of others) {
+      const wrap = document.createElement('div');
+      wrap.className = 'fleet-row-wrap';
+      wrap.dataset.jetId = item.id;
+      wrap.setAttribute('role', 'listitem');
+
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'fleet-row';
-      btn.dataset.jetId = item.id;
-      btn.setAttribute('role', 'listitem');
       btn.title = `Switch to ${item.label} and travel to it`;
 
       const dot = document.createElement('span');
@@ -412,14 +464,31 @@ function updateFleetList(nowMs: number, force = false): void {
         updateFleetList(performance.now(), true);
         btn.blur();
       });
-      fleetListEl.appendChild(btn);
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'fleet-row-delete';
+      delBtn.title = `Delete parked plane ${item.label}`;
+      delBtn.setAttribute('aria-label', `Delete parked plane ${item.label}`);
+      delBtn.appendChild(createDeleteTrashSvg());
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        delBtn.blur();
+        deleteParkedJet(item.id);
+      });
+
+      wrap.append(btn, delBtn);
+      fleetListEl.appendChild(wrap);
     }
   }
 
   for (let i = 0; i < others.length; i++) {
     const item = others[i];
-    const row = fleetListEl.children[i] as HTMLElement | undefined;
-    if (!row) continue;
+    const wrap = fleetListEl.children[i] as HTMLElement | undefined;
+    if (!wrap) continue;
+    const row = wrap.children[0] as HTMLElement | undefined;
+    const delBtn = wrap.children[1] as HTMLButtonElement | undefined;
+    if (!row || !delBtn) continue;
 
     const status = formatJetShortState(item.jet);
     const hpRatio = item.jet.maxHp > 0 ? item.jet.hp / item.jet.maxHp : 0;
@@ -442,6 +511,8 @@ function updateFleetList(nowMs: number, force = false): void {
     } else {
       distEl.textContent = '';
     }
+
+    delBtn.classList.toggle('hidden', item.jet.flying);
   }
 }
 
@@ -579,17 +650,6 @@ function updateEventCard(main: LocalJet | null): void {
     return;
   }
 
-  if (!jet.flying && jet.pitStopTimerSec !== null && jet.pitStopTimerSec > 0) {
-    eventCard.classList.remove('hidden');
-    eventCard.classList.add('warn');
-    eventTitle.textContent = 'PIT STOP LIMIT';
-    eventSub.textContent = 'Auto-returns home at 00:00';
-    eventTimer.textContent = formatMMSS(jet.pitStopTimerSec);
-    const pct = Math.max(0, Math.min(100, (jet.pitStopTimerSec / 600) * 100));
-    eventProgressFill.style.width = `${pct.toFixed(1)}%`;
-    return;
-  }
-
   if (jet.flying && jet.waypoint?.phase === 'landing') {
     const distKm = approxDistanceKm(jet.lat, jet.lng, jet.waypoint.lat, jet.waypoint.lng);
     const etaSec = jet.speedKmh > 1 ? (distKm / jet.speedKmh) * 3600 : 0;
@@ -704,7 +764,7 @@ function hydrateLocalJetFromNet(net: NetJetState): LocalJet {
   }
   jet.hp = net.hp ?? 100;
   jet.maxHp = net.maxHp ?? 100;
-  jet.pitStopTimerSec = net.pitStopTimerSec ?? null;
+  jet.pitStopTimerSec = null;
   jet.boostPhase = net.boostPhase ?? 'ready';
   jet.boostTimerSec = net.boostTimerSec ?? 0;
   jet.boostFuelSec =
@@ -983,6 +1043,10 @@ const mp = new MultiplayerClient({
 
     updateOnlineBadge();
   },
+  onJetDeleted: (jetId) => {
+    remoteJets.delete(jetId);
+    updateLeaderboard(performance.now(), true);
+  },
   onPlayerLeft: (_playerId, onlineCount) => {
     // Territories & jets persist while disconnected; airborne jets fly home on server autopilot
     serverOnlineCount = onlineCount;
@@ -1094,6 +1158,7 @@ function updateFlightControlsUI(): void {
     throttleBar.classList.add('hidden');
     steerRow.classList.add('hidden');
     btnAddWingman.classList.add('hidden');
+    btnDeleteJet.classList.add('hidden');
     return;
   }
   btnAddWingman.classList.remove('hidden');
@@ -1105,11 +1170,18 @@ function updateFlightControlsUI(): void {
     btnTakeoff.classList.add('hidden');
     throttleBar.classList.remove('hidden');
     steerRow.classList.remove('hidden');
+    btnDeleteJet.classList.add('hidden');
     updateThrottleUI(main);
   } else {
     btnTakeoff.classList.remove('hidden');
     throttleBar.classList.add('hidden');
     steerRow.classList.add('hidden');
+    btnDeleteJet.classList.remove('hidden');
+    const canDelete = ownedJets.length > 1;
+    btnDeleteJet.disabled = !canDelete;
+    btnDeleteJet.title = canDelete
+      ? `Delete parked plane ${main.label}`
+      : 'Cannot delete your last plane';
   }
 }
 
@@ -1316,11 +1388,7 @@ function handleLandMainJet(): void {
 
   setJetLandingTarget(main.jet, target.id, target.centerLat, target.centerLng);
   sendLocalJetSnapshot(main, 0);
-  const isHome = target.id === main.parentTerritoryId;
-  showCombatToast(
-    `🛬 ${main.label} heading to ${target.name} to land${isHome ? '' : ' (10m pit stop)'}`,
-    true
-  );
+  showCombatToast(`🛬 ${main.label} heading to ${target.name} to land`, true);
 }
 
 function updateLandButton(main: LocalJet): void {
@@ -1764,36 +1832,15 @@ function frame(nowMs: number): void {
           targetTerr.centerLng
         );
         if (distKm <= 0.35) {
-          const isHome = targetTerr.id === local.parentTerritoryId;
           local.jet.lat = targetTerr.centerLat;
           local.jet.lng = targetTerr.centerLng;
-          landJetAtTerritory(local.jet, targetTerr.id, isHome);
+          landJetAtTerritory(local.jet, targetTerr.id, true);
           sendLocalJetSnapshot(local, 0);
           if (isMain) {
             updateFlightControlsUI();
             const repairNote = local.jet.hp < local.jet.maxHp ? ' — repairing +10 HP/s' : '';
-            const pitNote = isHome ? '' : ' (10:00 pit stop)';
-            showCombatToast(`🛬 ${local.label} landed at ${targetTerr.name}${pitNote}${repairNote}`, true);
+            showCombatToast(`🛬 ${local.label} landed at ${targetTerr.name}${repairNote}`, true);
           }
-        }
-      }
-    }
-
-    // Step 10-minute pit-stop countdown when parked on a non-home owned territory
-    if (!local.jet.flying && local.jet.pitStopTimerSec !== null) {
-      local.jet.pitStopTimerSec = Math.max(0, local.jet.pitStopTimerSec - dt);
-      if (local.jet.pitStopTimerSec <= 0) {
-        local.jet.pitStopTimerSec = null;
-        const homeTerr = ownedTerritories.get(local.parentTerritoryId);
-        if (homeTerr) {
-          setJetLandingTarget(local.jet, homeTerr.id, homeTerr.centerLat, homeTerr.centerLng);
-        } else {
-          takeOffJet(local.jet);
-        }
-        sendLocalJetSnapshot(local, 0);
-        if (isMain) {
-          updateFlightControlsUI();
-          showCombatToast(`⏱ ${local.label} pit stop ended — returning to home base`);
         }
       }
     }
@@ -1894,7 +1941,7 @@ function frame(nowMs: number): void {
     hudStatusDot.className = 'aircraft-status-dot';
     if (hpRatio <= 0.3 || jet.boostPhase === 'cooldown') {
       hudStatusDot.classList.add('danger');
-    } else if (jet.boostPhase === 'boosting' || (jet.pitStopTimerSec !== null && jet.pitStopTimerSec > 0)) {
+    } else if (jet.boostPhase === 'boosting') {
       hudStatusDot.classList.add('warn');
     } else if (jet.flying) {
       hudStatusDot.classList.add('online');
@@ -1904,17 +1951,7 @@ function frame(nowMs: number): void {
       const tJet = ownedJets.find((j) => j.id === targetingJetId);
       hudState.textContent = tJet ? `LOCKING ${tJet.label}` : 'SELECTING';
     } else if (!jet.flying) {
-      const pitText =
-        jet.pitStopTimerSec !== null && jet.pitStopTimerSec > 0
-          ? `PIT ${formatMMSS(jet.pitStopTimerSec)}`
-          : null;
-      if (jet.hp < jet.maxHp) {
-        hudState.textContent = pitText ? `REPAIR • ${pitText}` : 'REPAIRING';
-      } else if (pitText) {
-        hudState.textContent = pitText;
-      } else {
-        hudState.textContent = 'PARKED';
-      }
+      hudState.textContent = jet.hp < jet.maxHp ? 'REPAIRING' : 'PARKED';
     } else if (jet.waypoint?.phase === 'landing') {
       hudState.textContent = 'LANDING';
     } else if (jet.boostPhase === 'boosting') {
@@ -2168,6 +2205,14 @@ btnCmdStats.addEventListener('click', () => {
   btnCmdStats.blur();
   const hidden = hudLeftStack.classList.toggle('hidden');
   btnCmdStats.classList.toggle('active', !hidden);
+});
+
+btnDeleteJet.addEventListener('click', (e) => {
+  e.stopPropagation();
+  btnDeleteJet.blur();
+  const main = getMainLocalJet();
+  if (!main) return;
+  deleteParkedJet(main.id);
 });
 
 hudTopLeft.addEventListener('click', () => {

@@ -138,7 +138,7 @@ export function takeOffJet(jet: JetState): void {
 export function landJetAtTerritory(
   jet: JetState,
   territoryId: string,
-  isHomeTerritory: boolean
+  _isHomeTerritory = true
 ): void {
   jet.flying = false;
   jet.speedKmh = 0;
@@ -150,7 +150,7 @@ export function landJetAtTerritory(
   jet.waypoint = null;
   jet.landingTargetTerritoryId = null;
   jet.landedTerritoryId = territoryId;
-  jet.pitStopTimerSec = isHomeTerritory ? null : PIT_STOP_DURATION_SEC;
+  jet.pitStopTimerSec = null;
   jet.trail = [];
 }
 

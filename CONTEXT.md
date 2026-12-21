@@ -13,7 +13,7 @@
 - `worker/index.ts` & `wrangler.jsonc` — Cloudflare Worker + SQLite-backed `GameWorld` Durable Object serving `dist/` via Workers Static Assets, `/ws` via `WebSocketPair` (hibernating when idle), configured for `jetzone.fun`.
 - `src/netProtocol.ts` & `src/multiplayerClient.ts` — Shared message types and authenticated WebSocket client.
 - `src/territoryRegion.ts` — Radial ray-snap algorithm carving natural ~24–26 km² (max 30.5 km²) territory polygons.
-- `src/flightModel.ts`, `src/flightInput.ts`, `src/weapons.ts` — Pure jet flight physics (1,000–3,000 km/h throttle control, +1,000 km/h 15s Hold-to-Boost, waypoint + 5 km orbit, landing autopilot, 10-min pit-stop timer) and tangent guns.
+- `src/flightModel.ts`, `src/flightInput.ts`, `src/weapons.ts` — Pure jet flight physics (1,000–3,000 km/h throttle control, +1,000 km/h 15s Hold-to-Boost, waypoint + 5 km orbit, landing autopilot, unlimited stay at any owned base) and tangent guns.
 - `src/flightCanvas.ts`, `src/minimap.ts`, `src/mapController.ts`, `src/main.ts`, `index.html`, `src/style.css` — 60 FPS HiDPI canvas overlay, zero-tile global radar minimap, fast vector map, Sign-In / Create Account modal, tactical HUD panels, and fleet click controls.
 
 ## Current Project State
@@ -21,7 +21,7 @@
   - **M8 (Accounts, Persistent World & Cloudflare Hosting):** Secure email/password auth + Google/Gmail OAuth support, `HttpOnly` session cookies, persistent territories & jets restored on login, server-side disconnect return-to-base landing autopilot, and Cloudflare Worker + SQLite Durable Object (`wrangler.jsonc` ready for `jetzone.fun`).
 - **Tactical HUD Redesign (4 Staged Categories — In Progress):**
   - Category 1 (Top Command Bar) — **done & verified live** (JetZone logo + online status, scrolling compass tape, live clock/UTC, settings popover, telemetry toggle, sign-out icon).
-  - Category 2 (Floating Side Panels) — **done & verified live** (Top-left Active Aircraft Card + clickable **Other Planes** fleet switcher list underneath, Top-right collapsible Leaderboard, Middle-right Live Event Card, Bottom-left interactive zero-tile Global Minimap; any owned jet can land at any owned base center).
+  - Category 2 (Floating Side Panels) — **done & verified live** (Top-left Active Aircraft Card + clickable **Other Planes** fleet switcher list with parked-plane delete buttons, Top-right collapsible Leaderboard, Middle-right Live Event Card, Bottom-left interactive `270×144` zero-tile Global Minimap with `50 km` click zoom; any owned jet can land and stay indefinitely at any owned base center).
   - Category 3 (Bottom Action Dock & Status Footer) — next.
   - Category 4 (On-Map Tactical Visuals) — pending.
 - **Pre-M8 Polish, Juice, Audio & Retention Track (Planned):**

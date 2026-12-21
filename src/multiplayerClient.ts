@@ -17,6 +17,7 @@ export interface MultiplayerCallbacks {
   onJetHit: (hit: NetJetHitEvent) => void;
   onJetRepair: (repair: NetJetRepairEvent) => void;
   onTerritoryCaptured: (capture: NetTerritoryCapturedEvent) => void;
+  onJetDeleted: (jetId: string, ownerId: string) => void;
   onPlayerLeft: (playerId: string, onlineCount: number) => void;
   onStatusChange?: (connected: boolean) => void;
   onSessionReplaced?: () => void;
@@ -129,6 +130,9 @@ export class MultiplayerClient {
         case 'TERRITORY_CAPTURED':
           this.callbacks.onTerritoryCaptured(msg.capture);
           break;
+        case 'JET_DELETED':
+          this.callbacks.onJetDeleted(msg.jetId, msg.ownerId);
+          break;
         case 'PLAYER_LEFT':
           this.callbacks.onPlayerLeft(msg.playerId, msg.onlineCount);
           break;
@@ -190,6 +194,10 @@ export class MultiplayerClient {
 
   public sendShotFired(shot: Omit<NetShotEvent, 'ownerId'>): void {
     this.send({ type: 'SHOT_FIRED', shot });
+  }
+
+  public sendDeleteJet(jetId: string): void {
+    this.send({ type: 'DELETE_JET', jetId });
   }
 
   public destroy(): void {

@@ -301,16 +301,8 @@ export class FlightCanvasOverlay {
     // Label pill below jet
     let pillText: string;
     if (!jet.flying) {
-      const pitSuffix =
-        jet.pitStopTimerSec !== null && jet.pitStopTimerSec > 0
-          ? `PIT ${this.formatMMSS(jet.pitStopTimerSec)}`
-          : null;
       if (jet.hp < jet.maxHp) {
-        pillText = pitSuffix
-          ? `${label} • REPAIR • ${pitSuffix}`
-          : `${label} • REPAIRING`;
-      } else if (pitSuffix) {
-        pillText = `${label} • ${pitSuffix}`;
+        pillText = `${label} • REPAIRING`;
       } else {
         pillText = `${label} • PARKED`;
       }
@@ -336,13 +328,6 @@ export class FlightCanvasOverlay {
           : '#cbd5e1'
         : '#fecaca';
     this.drawCenteredPill(ctx, pos.x, pos.y + 32, pillText, borderColor, textColor);
-  }
-
-  private formatMMSS(sec: number): string {
-    const clamped = Math.max(0, Math.ceil(sec));
-    const m = Math.floor(clamped / 60);
-    const s = clamped % 60;
-    return `${m}:${s.toString().padStart(2, '0')}`;
   }
 
   private formatEta(distanceKm: number, speedKmh: number): string {

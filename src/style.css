@@ -596,11 +596,19 @@ textarea {
   overflow-y: auto;
 }
 
+.fleet-row-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
 .fleet-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   padding: 6px 8px;
   border-radius: 7px;
   border: 1px solid rgba(148, 163, 184, 0.14);
@@ -612,6 +620,37 @@ textarea {
   cursor: pointer;
   font-variant-numeric: tabular-nums;
   transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+
+.fleet-row-delete {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  border: 1px solid rgba(248, 113, 113, 0.28);
+  background: rgba(127, 29, 29, 0.28);
+  color: #fca5a5;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.fleet-row-delete svg {
+  width: 13px;
+  height: 13px;
+}
+
+.fleet-row-delete:hover {
+  background: rgba(220, 38, 38, 0.45);
+  border-color: rgba(248, 113, 113, 0.78);
+  color: #fef2f2;
+}
+
+.fleet-row-delete.hidden {
+  display: none;
 }
 
 .fleet-row:hover {
@@ -790,6 +829,45 @@ textarea {
 .aircraft-status-dot.danger {
   background: #ef4444;
   box-shadow: 0 0 8px rgba(239, 68, 68, 0.85);
+}
+
+.aircraft-delete-btn {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  border: 1px solid rgba(248, 113, 113, 0.34);
+  background: rgba(127, 29, 29, 0.32);
+  color: #fca5a5;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+}
+
+.aircraft-delete-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.aircraft-delete-btn:hover:not(:disabled) {
+  background: rgba(220, 38, 38, 0.52);
+  border-color: rgba(248, 113, 113, 0.85);
+  color: #fef2f2;
+}
+
+.aircraft-delete-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+  border-color: rgba(148, 163, 184, 0.24);
+  background: rgba(30, 41, 59, 0.45);
+  color: #94a3b8;
+}
+
+.aircraft-delete-btn.hidden {
+  display: none;
 }
 
 .aircraft-hp-row {
