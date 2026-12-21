@@ -1,5 +1,7 @@
-# JetZone — Game Safety Update Sprint
+# JetZone — Game Safety Update Sprint (COMPLETED — Tagged `v0.8-safe-baseline`)
 
+> **Status:** All 4 steps verified via `npm test` (29 strict Vitest tests), `npm run build`, and live browser playtests with 0 console/network errors. Tagged `v0.8-safe-baseline` on `origin/master`.
+>
 > **Goal:** Make the JetZone codebase 100× safer so tomorrow's UI and gameplay updates never break the base game, keep physics/loading/rendering fast, and close real multiplayer security and logic holes.
 >
 > **Rule:** Git commits are compulsory after every verified step. Every step must pass automated checks and live browser verification before moving on.
