@@ -1189,8 +1189,8 @@ textarea {
   bottom: 14px;
   left: 14px;
   z-index: 10;
-  width: 210px;
-  height: 112px;
+  width: 270px;
+  height: 144px;
   border-radius: 9px;
   overflow: hidden;
   background: rgba(9, 14, 24, 0.92);
@@ -1334,7 +1334,7 @@ textarea {
 .steer-row {
   display: flex;
   flex-wrap: nowrap;
-  gap: 12px;
+  gap: 8px;
 }
 
 .throttle-bar {
@@ -1435,8 +1435,8 @@ textarea {
 }
 
 .steer-btn {
-  padding: 11px 20px;
-  font-size: 13px;
+  padding: 10px 14px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.05em;
   white-space: nowrap;
@@ -1463,9 +1463,9 @@ textarea {
 }
 
 .boost-btn {
-  min-width: 164px;
-  padding: 11px 20px;
-  font-size: 13px;
+  min-width: 146px;
+  padding: 10px 14px;
+  font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.05em;
   white-space: nowrap;
@@ -1502,9 +1502,9 @@ textarea {
 }
 
 .fire-btn {
-  min-width: 148px;
-  padding: 11px 18px;
-  font-size: 13px;
+  min-width: 130px;
+  padding: 10px 14px;
+  font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.05em;
   white-space: nowrap;

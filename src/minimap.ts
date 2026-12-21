@@ -90,8 +90,8 @@ export class WorldMinimap {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private baseCanvas: HTMLCanvasElement;
-  private width = 208;
-  private height = 110;
+  private width = 268;
+  private height = 142;
   private dpr = 1;
   private lastDrawMs = 0;
 

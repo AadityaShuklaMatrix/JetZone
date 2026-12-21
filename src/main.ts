@@ -311,7 +311,10 @@ const worldMinimap = new WorldMinimap(
   minimapCanvas,
   (lng, lat) => {
     mapController.setFollowing(false);
-    mapController.jumpToLocation(lng, lat, Math.min(mapController.getZoom(), 9.5), 0);
+    // Pick exact latitude-adjusted zoom where MapLibre's 120px metric scale bar reads "50 km" (~500 m/px)
+    const cosLat = Math.max(0.15, Math.cos((lat * Math.PI) / 180));
+    const zoomFor50KmScale = Math.max(3, Math.min(16.5, Math.log2((78271.517 * cosLat) / 500)));
+    mapController.jumpToLocation(lng, lat, zoomFor50KmScale, 0);
   },
   () => {
     recenterOnJet();
