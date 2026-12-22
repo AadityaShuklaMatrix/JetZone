@@ -717,6 +717,24 @@ const mp = new MultiplayerClient({
     serverOnlineCount = onlineCount;
     syncOnlineBadge();
   },
+  onPlayerDespawned: (playerId) => {
+    let changedTerr = false;
+    for (const [id, t] of remoteTerritories) {
+      if (t.ownerId === playerId) {
+        remoteTerritories.delete(id);
+        changedTerr = true;
+      }
+    }
+    for (const [id, rj] of remoteJets) {
+      if (rj.ownerId === playerId) {
+        remoteJets.delete(id);
+      }
+    }
+    if (changedTerr) {
+      refreshTerritoryLayers();
+    }
+    syncLeaderboardNow();
+  },
   onPingUpdate: (rttMs) => {
     hud.updatePing(rttMs);
   },

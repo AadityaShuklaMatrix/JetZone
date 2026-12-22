@@ -91,6 +91,8 @@ const CRUISE_TURN_RATE_DEG_PER_SEC = 75;
 const LANDING_TOUCHDOWN_RADIUS_KM = 0.35;
 const AUTOPILOT_BROADCAST_MS = 250;
 const AUTOPILOT_PERSIST_MS = 2000;
+export const DISCONNECT_GRACE_MS = 60_000; // 60s offline grace period before removing bases & jets
+const DISCONNECT_CLEANUP_INTERVAL_MS = 1000;
 export const GUEST_IDLE_TTL_MS = 30 * 60 * 1000; // 30 minutes offline before guest cleanup
 const GUEST_PRUNE_INTERVAL_MS = 60_000;
 
@@ -251,12 +253,14 @@ export class GameWorldCore {
   private readonly activeBullets: ServerBullet[] = [];
   private readonly jetAmmo = new Map<string, ServerJetAmmo>();
   private readonly offlineGuestExpiryMs = new Map<string, number>();
+  private readonly pendingDisconnectCleanupMs = new Map<string, number>();
 
   private lastSimMs = Date.now();
   private lastRepairMs = Date.now();
   private lastAutopilotBroadcastMs = 0;
   private lastAutopilotPersistMs = 0;
   private lastGuestPruneMs = 0;
+  private lastDisconnectCleanupMs = 0;
 
   constructor(persistence: WorldPersistence) {
     this.persistence = persistence;
@@ -285,10 +289,12 @@ export class GameWorldCore {
     }
     for (const terr of snap.territories) {
       this.territories.set(terr.id, terr);
+      this.pendingDisconnectCleanupMs.set(terr.ownerId, now + DISCONNECT_GRACE_MS);
     }
     for (const jet of snap.jets) {
       jet.pitStopTimerSec = null;
       this.jets.set(jet.id, jet);
+      this.pendingDisconnectCleanupMs.set(jet.ownerId, now + DISCONNECT_GRACE_MS);
     }
     this.pruneExpiredGuests(now);
   }
@@ -509,11 +515,26 @@ export class GameWorldCore {
     return false;
   }
 
+  public hasPendingDisconnectCleanup(): boolean {
+    return this.pendingDisconnectCleanupMs.size > 0;
+  }
+
+  public getNextDisconnectCleanupMs(): number | null {
+    let earliest: number | null = null;
+    for (const ts of this.pendingDisconnectCleanupMs.values()) {
+      if (earliest === null || ts < earliest) {
+        earliest = ts;
+      }
+    }
+    return earliest;
+  }
+
   public hasActiveSimulation(): boolean {
     return (
       this.activeBullets.length > 0 ||
       this.hasDisconnectedAirborneJets() ||
-      this.hasRepairingJets()
+      this.hasRepairingJets() ||
+      this.pendingDisconnectCleanupMs.size > 0
     );
   }
 
@@ -560,6 +581,7 @@ export class GameWorldCore {
     // sees a different socketId and never triggers disconnect return-to-base.
     this.connected.set(userId, socket);
     this.offlineGuestExpiryMs.delete(userId);
+    this.pendingDisconnectCleanupMs.delete(userId);
     this.socketRateLimits.set(userId, {
       tokens: WS_RATE_BURST,
       lastRefillMs: Date.now(),
@@ -635,8 +657,17 @@ export class GameWorldCore {
     if (account?.authProvider === 'guest') {
       this.offlineGuestExpiryMs.set(userId, now + GUEST_IDLE_TTL_MS);
     }
+    let hasWorldEntities = false;
+    for (const t of this.territories.values()) {
+      if (t.ownerId === userId) {
+        hasWorldEntities = true;
+        break;
+      }
+    }
     for (const jet of this.jets.values()) {
-      if (jet.ownerId !== userId || !jet.flying) continue;
+      if (jet.ownerId !== userId) continue;
+      hasWorldEntities = true;
+      if (!jet.flying) continue;
 
       const home = this.pickReturnHomeTerritory(userId, jet);
       if (home) {
@@ -656,6 +687,9 @@ export class GameWorldCore {
         type: 'JET_STATE',
         jet,
       });
+    }
+    if (hasWorldEntities) {
+      this.pendingDisconnectCleanupMs.set(userId, now + DISCONNECT_GRACE_MS);
     }
 
     this.broadcastExcept(userId, {
@@ -1087,11 +1121,54 @@ export class GameWorldCore {
       }
     }
 
+    if (
+      this.pendingDisconnectCleanupMs.size > 0 &&
+      nowMs - this.lastDisconnectCleanupMs >= DISCONNECT_CLEANUP_INTERVAL_MS
+    ) {
+      this.pruneDisconnectedEntities(nowMs);
+    }
+
     if (this.offlineGuestExpiryMs.size > 0 && nowMs - this.lastGuestPruneMs >= GUEST_PRUNE_INTERVAL_MS) {
       this.pruneExpiredGuests(nowMs);
     }
 
     return this.hasActiveSimulation();
+  }
+
+  /**
+   * Removes bases & jets of players who stayed disconnected past DISCONNECT_GRACE_MS (60s),
+   * while keeping registered accounts intact so players can pick a fresh base when they return.
+   */
+  public pruneDisconnectedEntities(nowMs: number = Date.now()): number {
+    this.lastDisconnectCleanupMs = nowMs;
+    let despawnedPlayers = 0;
+    for (const [userId, cleanupAt] of this.pendingDisconnectCleanupMs) {
+      if (cleanupAt > nowMs) continue;
+      this.pendingDisconnectCleanupMs.delete(userId);
+      if (this.connected.has(userId)) continue;
+
+      let removedAny = false;
+      for (const [terrId, terr] of this.territories) {
+        if (terr.ownerId === userId) {
+          this.territories.delete(terrId);
+          this.persistence.deleteTerritory(terrId);
+          removedAny = true;
+        }
+      }
+      for (const [jetId, jet] of this.jets) {
+        if (jet.ownerId === userId) {
+          this.jets.delete(jetId);
+          this.jetAmmo.delete(jetId);
+          this.persistence.deleteJet(jetId);
+          removedAny = true;
+        }
+      }
+      if (removedAny) {
+        despawnedPlayers++;
+        this.broadcastAll({ type: 'PLAYER_DESPAWNED', playerId: userId });
+      }
+    }
+    return despawnedPlayers;
   }
 
   private stepBullets(nowMs: number, dtSec: number): void {

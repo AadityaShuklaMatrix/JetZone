@@ -176,6 +176,10 @@ export type ServerMessage =
       onlineCount: number;
     }
   | {
+      type: 'PLAYER_DESPAWNED';
+      playerId: string;
+    }
+  | {
       type: 'PONG';
       clientTimeMs: number;
       serverTimeMs: number;

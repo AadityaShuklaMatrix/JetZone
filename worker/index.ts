@@ -278,8 +278,18 @@ export class GameWorld extends DurableObject<Env> {
     }
 
     if (!hasConnected && hasWork) {
-      // Offline return-to-base or repair work: use low-frequency alarm so DO stays free-tier friendly
-      await this.ctx.storage.setAlarm(Date.now() + OFFLINE_ALARM_MS);
+      // Offline return-to-base or repair work needs 1s ticks; if only a 60s grace cleanup is pending,
+      // sleep directly until the earliest cleanup deadline to save Durable Object wakeups.
+      const needsTick =
+        this.world.hasActiveBullets() ||
+        this.world.hasDisconnectedAirborneJets() ||
+        this.world.hasRepairingJets();
+      const now = Date.now();
+      const nextCleanup = this.world.getNextDisconnectCleanupMs();
+      const alarmAt = needsTick
+        ? now + OFFLINE_ALARM_MS
+        : Math.max(now + OFFLINE_ALARM_MS, nextCleanup ?? now + OFFLINE_ALARM_MS);
+      await this.ctx.storage.setAlarm(alarmAt);
     } else {
       // Completely idle — delete alarm so DO hibernates cleanly
       await this.ctx.storage.deleteAlarm();
@@ -287,12 +297,8 @@ export class GameWorld extends DurableObject<Env> {
   }
 
   public async alarm(): Promise<void> {
-    const stillActive = this.world.step(Date.now());
-    if (stillActive && !this.world.hasConnectedClients()) {
-      await this.ctx.storage.setAlarm(Date.now() + OFFLINE_ALARM_MS);
-    } else {
-      await this.syncSimulationLoop();
-    }
+    this.world.step(Date.now());
+    await this.syncSimulationLoop();
   }
 
   public async fetch(request: Request): Promise<Response> {

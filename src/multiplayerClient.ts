@@ -19,6 +19,7 @@ export interface MultiplayerCallbacks {
   onTerritoryCaptured: (capture: NetTerritoryCapturedEvent) => void;
   onJetDeleted: (jetId: string, ownerId: string) => void;
   onPlayerLeft: (playerId: string, onlineCount: number) => void;
+  onPlayerDespawned: (playerId: string) => void;
   onPingUpdate?: (rttMs: number | null) => void;
   onChatMessage?: (senderCallsign: string, text: string) => void;
   onStatusChange?: (connected: boolean) => void;
@@ -159,6 +160,9 @@ export class MultiplayerClient {
           break;
         case 'PLAYER_LEFT':
           this.callbacks.onPlayerLeft(msg.playerId, msg.onlineCount);
+          break;
+        case 'PLAYER_DESPAWNED':
+          this.callbacks.onPlayerDespawned(msg.playerId);
           break;
         case 'PONG': {
           const rtt = Math.max(1, Math.min(9999, Math.round(Date.now() - msg.clientTimeMs)));

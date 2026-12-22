@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ClientSocket,
+  DISCONNECT_GRACE_MS,
   GameWorldCore,
   PersistedWorldSnapshot,
   UserAccount,
@@ -774,6 +775,64 @@ describe('GameWorldCore — exhaustive security, anti-cheat, combat, and offline
       world.handleDisconnect(alpha.id, alphaClient.socket.id);
       expect(world.hasDisconnectedAirborneJets()).toBe(false);
       expect(persistence.jets.get('alpha-j1')!.waypoint).toBeNull();
+    });
+
+    it('keeps bases & jets during the 60s disconnect grace period and cancels cleanup if the player reconnects', () => {
+      bravoClient.messages.length = 0;
+      world.handleDisconnect(alpha.id, alphaClient.socket.id);
+      expect(world.hasPendingDisconnectCleanup()).toBe(true);
+
+      // 59 seconds later: still inside grace window -> nothing removed
+      vi.advanceTimersByTime(DISCONNECT_GRACE_MS - 1000);
+      world.step(Date.now());
+      expect(persistence.territories.has('terr-alpha')).toBe(true);
+      expect(persistence.jets.has('alpha-j1')).toBe(true);
+      expect(bravoClient.messages.some((m) => m.type === 'PLAYER_DESPAWNED')).toBe(false);
+
+      // Alpha reconnects before the 60s deadline -> timer must be cancelled
+      const alphaReconnect = makeMockClient('sock-alpha-reconnect');
+      world.handleConnect(alpha.id, alphaReconnect.socket);
+      expect(world.hasPendingDisconnectCleanup()).toBe(false);
+
+      // Advance well past 60s -> Alpha's territory & jet remain intact
+      vi.advanceTimersByTime(DISCONNECT_GRACE_MS + 5000);
+      world.step(Date.now());
+      expect(persistence.territories.has('terr-alpha')).toBe(true);
+      expect(persistence.jets.has('alpha-j1')).toBe(true);
+      expect(bravoClient.messages.some((m) => m.type === 'PLAYER_DESPAWNED')).toBe(false);
+    });
+
+    it('removes offline player bases & jets after 60s, broadcasts PLAYER_DESPAWNED, and keeps registered account intact', () => {
+      bravoClient.messages.length = 0;
+      world.handleDisconnect(alpha.id, alphaClient.socket.id);
+      expect(world.hasPendingDisconnectCleanup()).toBe(true);
+
+      // Advance past the 60s grace period
+      vi.advanceTimersByTime(DISCONNECT_GRACE_MS + 1000);
+      world.step(Date.now());
+
+      // Alpha's territory & jet must be removed from persistence and memory
+      expect(persistence.territories.has('terr-alpha')).toBe(false);
+      expect(persistence.jets.has('alpha-j1')).toBe(false);
+      expect(world.hasPendingDisconnectCleanup()).toBe(false);
+
+      // Bravo receives PLAYER_DESPAWNED for Alpha and keeps their own base & jet
+      expect(
+        bravoClient.messages.some((m) => m.type === 'PLAYER_DESPAWNED' && m.playerId === alpha.id)
+      ).toBe(true);
+      expect(persistence.territories.has('terr-bravo')).toBe(true);
+      expect(persistence.jets.has('bravo-j1')).toBe(true);
+
+      // Alpha's registered account stays saved so they can reconnect with 0 bases and pick a fresh one
+      expect(world.findAccountById(alpha.id)).not.toBeNull();
+      const alphaReturn = makeMockClient('sock-alpha-return');
+      world.handleConnect(alpha.id, alphaReturn.socket);
+      const welcome = alphaReturn.messages.find((m) => m.type === 'WELCOME');
+      expect(welcome).toBeDefined();
+      if (welcome && welcome.type === 'WELCOME') {
+        expect(welcome.ownTerritories).toHaveLength(0);
+        expect(welcome.ownJets).toHaveLength(0);
+      }
     });
   });
 
