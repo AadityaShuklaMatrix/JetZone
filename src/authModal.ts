@@ -28,6 +28,7 @@ export class AuthModalController {
   private readonly errorEl: HTMLElement;
   private readonly submitBtn: HTMLButtonElement;
   private readonly googleBtn: HTMLButtonElement;
+  private readonly googleLabelEl: HTMLElement | null;
   private readonly googleHintEl: HTMLElement;
 
   private mode: 'signin' | 'register' = 'signin';
@@ -54,6 +55,7 @@ export class AuthModalController {
     this.errorEl = document.getElementById('auth-error')!;
     this.submitBtn = document.getElementById('btn-auth-submit') as HTMLButtonElement;
     this.googleBtn = document.getElementById('btn-google-auth') as HTMLButtonElement;
+    this.googleLabelEl = document.getElementById('google-auth-label');
     this.googleHintEl = document.getElementById('google-hint')!;
 
     this.bindEvents();
@@ -159,6 +161,10 @@ export class AuthModalController {
         : this.upgradeMode
           ? 'Save Progress & Link Account'
           : 'Create Account & Play';
+    if (this.googleLabelEl) {
+      this.googleLabelEl.textContent =
+        mode === 'signin' ? 'Sign in with Google' : 'Sign up with Google';
+    }
     this.setError(null);
   }
 

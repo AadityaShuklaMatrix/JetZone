@@ -2146,7 +2146,7 @@ textarea {
   font-size: 13px;
   font-weight: 700;
   color: #0f172a;
-  background: #f8fafc;
+  background: #ffffff;
   border: 1px solid #cbd5e1;
   border-radius: 10px;
   cursor: pointer;
@@ -2161,17 +2161,11 @@ textarea {
   transform: scale(0.98);
 }
 
-.google-g {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: #4285f4;
-  color: #ffffff;
-  font-weight: 900;
-  font-size: 12px;
+.google-logo {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  display: block;
 }
 
 .google-hint {
