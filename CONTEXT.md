@@ -48,4 +48,4 @@
   - **Stage D:** Smart supply drops (Ammo, Missiles, +15s Extra Boost; ≥25 km from new spawn, 30 km player/dedup radius, 50 km named-location broadcast + live directional arrow on floating card).
   - **Stage E:** City bombing, multi-stage realistic explosion FX, and spatially-bounded persistent ground damage.
   - **Stage F:** High-security Admin Command Panel (live $O(1)$ stats, zero-trust allowlist + 2FA/Access gate, separate short-lived sessions, live account moderation, immutable audit log).
-- Then finish **Tactical HUD Redesign — Category 4** (On-Map Tactical Visuals), **Pre-M9 Polish/Audio**, Cloudflare deploy (`npm run deploy`), and **Milestone 9+** (Missiles & Active Combat).
+- Then finish **Tactical HUD Redesign — Category 4** (On-Map Tactical Visuals), **SEO, Brand Authority & Anti-Clone Protection** (meta/OG/JSON-LD, `robots.txt`/`sitemap.xml`, `frame-ancestors 'self'`, site-lock, indexable How-to-Play/FAQ copy + owner Search Console/social backlinks), **Pre-M9 Polish/Audio**, Cloudflare deploy (`npm run deploy`), and **Milestone 9+** (Missiles & Active Combat).
