@@ -368,7 +368,8 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === '/ws' || url.pathname.startsWith('/api/')) {
-      const stub = env.GAME_WORLD.getByName('global-world');
+      const id = env.GAME_WORLD.idFromName('world-apac-v1');
+      const stub = env.GAME_WORLD.get(id, { locationHint: 'apac' });
       return stub.fetch(request);
     }
     return env.ASSETS.fetch(request);
