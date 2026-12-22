@@ -11,11 +11,11 @@
 - `server/gameWorld.ts` — Hardened, runtime-agnostic game simulation (`GameWorldCore`): accounts (`O(1)` `accountsByGoogleSub`), sessions, $O(1)$ per-socket WebSocket flood rate limiter (`60` burst, `40/s` refill, `4008` kick), strict `JOIN`/`JET_UPDATE`/`SHOT_FIRED`/`DELETE_JET` validation, `33ms` combat (`5 HP/hit`), `TERRITORY_CAPTURED`, `+10 HP/s` repair, true-speed offline return-to-base autopilot, and 60s disconnect grace period (`PLAYER_DESPAWNED` auto-cleanup).
 - `server/auth.ts` — Web Crypto API auth (`PBKDF2-SHA256`, `HttpOnly` cookies, Google OAuth 2.0, `Origin` checks, `429` login/register rate limiting, safe `googleSub`/email linking).
 - `server/wsPlugin.ts`, `worker/index.ts`, `wrangler.jsonc` — Local Vite WS/auth plugin (`data/local-world.json`) and Cloudflare Worker + SQLite Durable Object (`GameWorld`) configured for `jetzone.fun` (`64 KB` WS cap, `Origin` checks, expired-session pruning).
-- `src/netProtocol.ts`, `src/multiplayerClient.ts`, `src/territoryRegion.ts` — Shared network types, authenticated WS client, and natural ~24–26 km² territory ray-snapper.
+- `src/netProtocol.ts`, `src/multiplayerClient.ts`, `src/netSync.ts`, `src/territoryRegion.ts` — Shared network types, authenticated WS client, real-time sync/half-RTT prediction/wall-clock catch-up helpers, and natural ~24–26 km² territory ray-snapper.
 - `src/flightModel.ts`, `src/flightInput.ts`, `src/weapons.ts` — Pure jet flight physics (1,000–3,000 km/h throttle, +3,000 km/h 15s Hold-to-Boost, waypoint + 5 km orbit, landing autopilot) and tangent guns.
 - `src/authModal.ts`, `src/hudPanels.ts`, `src/main.ts` — Isolated UI controllers (`AuthModalController`, `HudPanelsController`) and slim Core Engine orchestrator (~950 lines).
 - `src/flightCanvas.ts`, `src/minimap.ts`, `src/mapController.ts`, `index.html`, `src/style.css` — 60 FPS HiDPI canvas overlay, zero-tile global radar minimap, and fast vector map.
-- `tests/` — **43 strict Vitest tests** (`flightModel`, `weapons`, `gameWorld.security`, `auth.security`, `lockfile`) gating `npm run build` (including 60s disconnect grace period, Guest Mode/promotion/expiry, `package.json` ↔ `package-lock.json` sync & `npm@10` peer-dependency compatibility).
+- `tests/` — **51 strict Vitest tests** (`flightModel`, `weapons`, `netSync`, `gameWorld.security`, `auth.security`, `lockfile`) gating `npm run build` (including Stage B.5 P1 half-RTT prediction & wall-clock catch-up, 60s disconnect grace period, Guest Mode/promotion/expiry, `package.json` ↔ `package-lock.json` sync & `npm@10` peer-dependency compatibility).
 
 ## Game Safety Update Sprint — Detailed Summary (`v0.8-safe-baseline`)
 1. **Server Security, Anti-Cheat & Offline Physics (`master@bfd21eb`):**
@@ -35,13 +35,13 @@
 ## Current Project State & Git Status
 - **Branch:** `master` synced with `https://github.com/AadityaShuklaMatrix/JetZone.git`, safe baseline tagged `v0.8-safe-baseline`.
 - **Tactical HUD Redesign:** Categories 1, 2, & 3 complete (Category 3: chamfered hexagonal action dock, tactical scale bar, full-width status footer with live `PING`/`PONG` and rate-limited `CHAT` — `master@e9dbc30`); **Category 4 (On-Map Tactical Visuals)** is next.
-- **Dev server & build:** `npm run dev` at `http://127.0.0.1:5173/`; `npm test` (43 Vitest tests, Vitest 4.1.x synced for Cloudflare `npm@10.9.2 ci`) and `npm run build` pass cleanly; 60s disconnect grace cleanup landed in `master@9f34885`.
+- **Dev server & build:** `npm run dev` at `http://127.0.0.1:5173/`; `npm test` (51 Vitest tests, Vitest 4.1.x synced for Cloudflare `npm@10.9.2 ci`) and `npm run build` pass cleanly; Stage B.5 P1 (background-tab catch-up, 15 Hz sync + half-RTT prediction, `world-apac-v1` `locationHint: 'apac'`) landed in `master@ddc9739`.
 
 ## Next Steps
 - Execute **Gameplay, World & Admin Expansion (6 Staged Upgrades)** in `docs/superpowers/plans/2026-12-20-globejet.md` one stage at a time:
   - **Stage A (DONE — `master@b8fc0a5`):** `Shift+S` aircraft switch (chat/modal-safe) + afterburner boost ignition flash, expanding shockwave ring, and damped ~140 ms surge/kick.
   - **Stage B (DONE — `master@c5205bf`):** Play-without-login (Guest Mode via `POST /api/auth/guest`, 30-min offline guest cleanup, rate limits) + one-click in-place Email/Google upgrade (`Guest — Sign In to Save` pill) preserving live base, fleet, and WebSocket; boost bonus raised to **+3,000 km/h** (up to 6,000 km/h boosted).
-  - **Stage B.5 (NEXT — Real-Time Sync, Low Ping & Global Scale):** 60s disconnect grace cleanup DONE (`master@9f34885`); **P1** (background-tab clock + instant catch-up, 15 Hz half-ping prediction, `locationHint: 'apac'`), **P2** (Unified Cloudflare D1 account DB for global Admin Panel), **P3** (100 km spatial interest management, server-rewind lag compensation, binary packets), **P4** (seamless cross-region Earth sector handoff + ghost borders).
+  - **Stage B.5 (IN PROGRESS — Real-Time Sync, Low Ping & Global Scale):** 60s disconnect grace cleanup DONE (`master@9f34885`); **P1** (background-tab clock + instant catch-up, 15 Hz half-ping prediction, `locationHint: 'apac'`) DONE (`master@ddc9739`); **P2 (NEXT):** Unified Cloudflare D1 account DB for global Admin Panel; **P3** (100 km spatial interest management, server-rewind lag compensation, binary packets); **P4** (seamless cross-region Earth sector handoff + ghost borders).
   - **Stage C:** Land-only territory placement (client vector check + server $O(1)$ offline land mask).
   - **Stage D:** Smart supply drops (Ammo, Missiles, +15s Extra Boost; ≥25 km from new spawn, 30 km player/dedup radius, 50 km named-location broadcast + live directional arrow on floating card).
   - **Stage E:** City bombing, multi-stage realistic explosion FX, and spatially-bounded persistent ground damage.
