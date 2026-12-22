@@ -14,3 +14,8 @@
 ## 3. Plan & Security Fix Tracking Rule (Mark Done With Branch & Commit Hash)
 - Whenever a security flaw, bug fix, or milestone item in a plan document (such as `docs/superpowers/plans/GameSafetyUpdateSprint.md` or `docs/superpowers/plans/2026-12-20-globejet.md`) is completed and verified, **immediately mark each individual item as done (`[x]`) along with the exact branch and git commit hash** (for example: `[x] ... — DONE (master@dddbe01)`).
 - Commit the code fix first so the recorded commit hash is real and verifiable in `git log`, then update the plan document and `CONTEXT.md` with that exact hash.
+
+## 4. Lockfile & Cloudflare CI Compatibility Rule (`npm ci`)
+- Whenever you add, upgrade, or remove any dependency in `package.json`, **always update and commit `package-lock.json` in the same commit** — never edit `package.json` alone.
+- Keep installed root packages compatible with transitive `peerDependencies` (including optional peers like `wrangler`'s `vitest` peer range), because Cloudflare Workers Builds runs `npm@10.9.2 clean-install`, which fails with `EUSAGE` if a root package conflicts with an unlocked peer range even when local `npm@11` succeeds.
+- `tests/lockfile.test.ts` runs inside `npm test` / `npm run build` to fail fast on any lockfile drift or peer conflict; after any dependency change, also verify `npx --yes npm@10.9.2 ci --dry-run` exits `0` before pushing.
