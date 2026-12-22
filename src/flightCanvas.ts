@@ -1,4 +1,9 @@
-import { bearingAndDistanceKm, CRUISE_SPEED_KMH, JetState } from './flightModel';
+import {
+  bearingAndDistanceKm,
+  computeAfterburnerIgnitionEffect,
+  CRUISE_SPEED_KMH,
+  JetState,
+} from './flightModel';
 import type { Bullet } from './weapons';
 
 const CANVAS_FONT_FAMILY =
@@ -17,6 +22,7 @@ export interface RenderJetItem {
   isMain: boolean;
   muzzleFlashSec: number;
   hitFlashSec: number;
+  boostIgnitionSec?: number;
 }
 
 export interface HitEffect {
@@ -73,6 +79,25 @@ export class FlightCanvasOverlay {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.width, this.height);
 
+    // Subtle damped cockpit kick (~140 ms) when the active main jet ignites afterburner
+    let appliedCameraKick = false;
+    for (let i = 0; i < jets.length; i++) {
+      const item = jets[i];
+      if (item.isOwned && item.isMain && item.jet.flying && (item.boostIgnitionSec ?? 0) > 0) {
+        const fx = computeAfterburnerIgnitionEffect(item.boostIgnitionSec!);
+        if (fx.cameraKickPx > 0.05) {
+          const angleRad = ((item.jet.headingDeg - cameraBearingDeg) * Math.PI) / 180;
+          const tremor = Math.sin(fx.progress * 44) * fx.cameraKickPx * 0.22;
+          const kickX = -Math.sin(angleRad) * fx.cameraKickPx + Math.cos(angleRad) * tremor;
+          const kickY = Math.cos(angleRad) * fx.cameraKickPx + Math.sin(angleRad) * tremor;
+          ctx.save();
+          ctx.translate(kickX, kickY);
+          appliedCameraKick = true;
+        }
+        break;
+      }
+    }
+
     // 1. Locked waypoint routes and 5 km orbit rings for owned jets
     for (const item of jets) {
       if (item.isOwned && item.jet.waypoint) {
@@ -122,6 +147,10 @@ export class FlightCanvasOverlay {
     if (hitEffects.length > 0) {
       this.drawHitEffects(ctx, hitEffects, project);
     }
+
+    if (appliedCameraKick) {
+      ctx.restore();
+    }
   }
 
   private drawSingleJet(
@@ -131,8 +160,10 @@ export class FlightCanvasOverlay {
     project: (lng: number, lat: number) => ScreenPoint,
     isTargetingSelected: boolean
   ): void {
-    const { jet, isOwned, isMain, label, muzzleFlashSec, hitFlashSec } = item;
+    const { jet, isOwned, isMain, label, muzzleFlashSec, hitFlashSec, boostIgnitionSec = 0 } = item;
     const pos = project(jet.lng, jet.lat);
+    const ignitionFx =
+      jet.flying && boostIgnitionSec > 0 ? computeAfterburnerIgnitionEffect(boostIgnitionSec) : null;
 
     // Contrail behind airborne jet
     if (jet.flying && jet.trail.length > 2) {
@@ -202,7 +233,70 @@ export class FlightCanvasOverlay {
     ctx.save();
     ctx.translate(pos.x, pos.y);
     ctx.rotate(screenAngleRad);
+    if (ignitionFx && ignitionFx.forwardSurgePx > 0.05) {
+      ctx.translate(0, -ignitionFx.forwardSurgePx);
+    }
     ctx.scale(bankScaleX, 1);
+
+    // Explosive afterburner ignition flash + expanding exhaust shockwave ring
+    if (ignitionFx && ignitionFx.active) {
+      const a = ignitionFx.flashAlpha;
+      const flashR = 14 + (1 - a) * 20;
+      const burstGrad = ctx.createRadialGradient(0, 21, 1, 0, 22, flashR);
+      burstGrad.addColorStop(0, `rgba(255, 255, 255, ${(a * 0.98).toFixed(3)})`);
+      burstGrad.addColorStop(0.28, `rgba(125, 211, 252, ${(a * 0.92).toFixed(3)})`);
+      burstGrad.addColorStop(0.62, `rgba(249, 115, 22, ${(a * 0.78).toFixed(3)})`);
+      burstGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+      ctx.fillStyle = burstGrad;
+      ctx.beginPath();
+      ctx.arc(0, 22, flashR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Expanding exhaust shockwave ring traveling rearward from the nozzle
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(
+        0,
+        ignitionFx.ringOffsetPx,
+        ignitionFx.ringRadiusPx,
+        ignitionFx.ringRadiusPx * 0.56,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.strokeStyle = `rgba(251, 146, 60, ${(a * 0.85).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.2, 3.6 * a);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.ellipse(
+        0,
+        ignitionFx.ringOffsetPx,
+        ignitionFx.ringRadiusPx * 0.78,
+        ignitionFx.ringRadiusPx * 0.42,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.strokeStyle = `rgba(224, 242, 254, ${(a * 0.9).toFixed(3)})`;
+      ctx.lineWidth = Math.max(0.8, 2.0 * a);
+      ctx.stroke();
+
+      // 6 crisp rearward plasma/spark streaks fanning out from the exhaust nozzle
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = `rgba(253, 186, 116, ${(a * 0.88).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1, 2.2 * a);
+      for (let i = 0; i < 6; i++) {
+        const spread = -0.72 + (i / 5) * 1.44;
+        const innerDist = 4 + ignitionFx.progress * 10;
+        const outerDist = 14 + ignitionFx.progress * 26 + (i % 2) * 5;
+        ctx.beginPath();
+        ctx.moveTo(Math.sin(spread) * innerDist, 19 + Math.cos(spread) * innerDist);
+        ctx.lineTo(Math.sin(spread) * outerDist, 19 + Math.cos(spread) * outerDist);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     // Exhaust glow / afterburner cone when flying
     if (jet.flying) {

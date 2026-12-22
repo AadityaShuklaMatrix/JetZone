@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AFTERBURNER_IGNITION_DURATION_SEC,
+  AFTERBURNER_KICK_DURATION_SEC,
   BOOST_BONUS_KMH,
   BOOST_COOLDOWN_SEC,
   BOOST_DURATION_SEC,
@@ -13,7 +15,9 @@ import {
   MAX_CRUISE_TURN_RATE_DEG_PER_SEC,
   MIN_CRUISE_SPEED_KMH,
   bearingAndDistanceKm,
+  computeAfterburnerIgnitionEffect,
   createParkedJet,
+  cycleFleetJetId,
   getJetTurnRate,
   landJetAtTerritory,
   setJetLandingTarget,
@@ -211,5 +215,50 @@ describe('flightModel — strict physics and invariants', () => {
     }
     expect(polarJet.lat).toBeLessThanOrEqual(84.5);
     expect(Number.isFinite(polarJet.lng)).toBe(true);
+  });
+
+  it('cycles fleet jet IDs cleanly for Shift+S across empty, single, multi-jet, and stale-ID cases', () => {
+    expect(cycleFleetJetId([], null)).toBeNull();
+    expect(cycleFleetJetId([], 'j1')).toBeNull();
+    expect(cycleFleetJetId(['j1'], 'j1')).toBe('j1');
+    expect(cycleFleetJetId(['j1'], null)).toBe('j1');
+
+    const fleet = ['j1', 'j2', 'j3'];
+    expect(cycleFleetJetId(fleet, 'j1')).toBe('j2');
+    expect(cycleFleetJetId(fleet, 'j2')).toBe('j3');
+    expect(cycleFleetJetId(fleet, 'j3')).toBe('j1');
+    // Stale or destroyed main ID recovers cleanly to the first surviving jet
+    expect(cycleFleetJetId(fleet, 'destroyed-jet')).toBe('j1');
+    expect(cycleFleetJetId(fleet, null)).toBe('j1');
+  });
+
+  it('computes bounded damped afterburner ignition surge, kick, and expanding shockwave ring', () => {
+    for (const invalid of [0, -0.1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const fx = computeAfterburnerIgnitionEffect(invalid);
+      expect(fx.active).toBe(false);
+      expect(fx.forwardSurgePx).toBe(0);
+      expect(fx.cameraKickPx).toBe(0);
+      expect(fx.flashAlpha).toBe(0);
+    }
+
+    // Early peak inside the ~140 ms kick window
+    const peakRem = AFTERBURNER_IGNITION_DURATION_SEC - AFTERBURNER_KICK_DURATION_SEC * 0.35;
+    const peak = computeAfterburnerIgnitionEffect(peakRem);
+    expect(peak.active).toBe(true);
+    expect(peak.forwardSurgePx).toBeGreaterThan(3);
+    expect(peak.cameraKickPx).toBeGreaterThan(2);
+    expect(peak.flashAlpha).toBeGreaterThan(0.5);
+    expect(peak.ringRadiusPx).toBeGreaterThan(6);
+
+    // After the kick window ends, surge & camera kick settle strictly to 0 while exhaust ring keeps expanding & fading
+    const lateRem = AFTERBURNER_IGNITION_DURATION_SEC - AFTERBURNER_KICK_DURATION_SEC - 0.08;
+    const late = computeAfterburnerIgnitionEffect(lateRem);
+    expect(late.active).toBe(true);
+    expect(late.forwardSurgePx).toBe(0);
+    expect(late.cameraKickPx).toBe(0);
+    expect(late.ringRadiusPx).toBeGreaterThan(peak.ringRadiusPx);
+    expect(late.ringOffsetPx).toBeGreaterThan(peak.ringOffsetPx);
+    expect(late.flashAlpha).toBeLessThan(peak.flashAlpha);
+    expect(late.flashAlpha).toBeGreaterThan(0);
   });
 });

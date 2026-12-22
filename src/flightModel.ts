@@ -65,6 +65,73 @@ export const COOLDOWN_TURN_RATE_DEG_PER_SEC = 95;
 export const DEFAULT_MAX_HP = 100;
 export const BASE_REPAIR_HP_PER_SEC = 10;
 export const PIT_STOP_DURATION_SEC = 600; // 10 minutes on non-home owned territory
+export const AFTERBURNER_IGNITION_DURATION_SEC = 0.36;
+export const AFTERBURNER_KICK_DURATION_SEC = 0.14;
+
+export interface AfterburnerIgnitionEffect {
+  active: boolean;
+  progress: number;
+  forwardSurgePx: number;
+  cameraKickPx: number;
+  ringRadiusPx: number;
+  ringOffsetPx: number;
+  flashAlpha: number;
+}
+
+/**
+ * Pure fleet-cycling helper for Shift+S / Active Aircraft cycling.
+ * Cycles to the next jet ID in order, wrapping from the last jet back to the first.
+ */
+export function cycleFleetJetId(
+  jetIds: readonly string[],
+  currentMainId: string | null
+): string | null {
+  if (jetIds.length === 0) return null;
+  if (jetIds.length === 1) return jetIds[0];
+  const idx = currentMainId ? jetIds.indexOf(currentMainId) : -1;
+  if (idx < 0) return jetIds[0];
+  return jetIds[(idx + 1) % jetIds.length];
+}
+
+/**
+ * Computes pure damped afterburner ignition flash, expanding exhaust ring, and ~140 ms punchy kick.
+ */
+export function computeAfterburnerIgnitionEffect(remainingSec: number): AfterburnerIgnitionEffect {
+  if (remainingSec <= 0 || !Number.isFinite(remainingSec)) {
+    return {
+      active: false,
+      progress: 1,
+      forwardSurgePx: 0,
+      cameraKickPx: 0,
+      ringRadiusPx: 0,
+      ringOffsetPx: 0,
+      flashAlpha: 0,
+    };
+  }
+
+  const clampedRem = Math.min(AFTERBURNER_IGNITION_DURATION_SEC, remainingSec);
+  const elapsed = AFTERBURNER_IGNITION_DURATION_SEC - clampedRem;
+  const progress = Math.min(1, Math.max(0, elapsed / AFTERBURNER_IGNITION_DURATION_SEC));
+
+  let forwardSurgePx = 0;
+  let cameraKickPx = 0;
+  if (elapsed < AFTERBURNER_KICK_DURATION_SEC) {
+    const kickT = elapsed / AFTERBURNER_KICK_DURATION_SEC;
+    const impulse = Math.sin(kickT * Math.PI) * Math.exp(-kickT * 1.8);
+    forwardSurgePx = impulse * 9.5;
+    cameraKickPx = impulse * 7.5;
+  }
+
+  return {
+    active: true,
+    progress,
+    forwardSurgePx,
+    cameraKickPx,
+    ringRadiusPx: 6 + progress * 24,
+    ringOffsetPx: 20 + progress * 26,
+    flashAlpha: Math.pow(1 - progress, 1.45),
+  };
+}
 
 const METERS_PER_DEG_LAT = 111_320;
 const MAX_TRAIL_POINTS = 90;

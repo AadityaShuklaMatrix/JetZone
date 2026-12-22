@@ -129,8 +129,11 @@ export class FlightInput {
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    const target = e.target as HTMLElement | null;
+    const tag = target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+      return;
+    }
 
     const key = e.key.toLowerCase();
     if (key === 'a' || key === 'arrowleft') {
@@ -140,7 +143,7 @@ export class FlightInput {
     } else if (key === 'w' || key === 'arrowup') {
       if (key === 'arrowup') e.preventDefault();
       this.keySpeedUp = true;
-    } else if (key === 's' || key === 'arrowdown') {
+    } else if ((key === 's' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) || key === 'arrowdown') {
       if (key === 'arrowdown') e.preventDefault();
       this.keySpeedDown = true;
     } else if (key === 'f') {

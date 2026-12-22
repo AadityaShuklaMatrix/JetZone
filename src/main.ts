@@ -1,11 +1,13 @@
 import './style.css';
 import { TerrainMapController } from './mapController';
 import {
+  AFTERBURNER_IGNITION_DURATION_SEC,
   BOOST_BONUS_KMH,
   BOOST_DURATION_SEC,
   cancelJetLanding,
   createParkedJet,
   CRUISE_SPEED_KMH,
+  cycleFleetJetId,
   getJetTurnRate,
   JetState,
   landJetAtTerritory,
@@ -42,6 +44,7 @@ interface LocalJet {
   jet: JetState;
   gun: GunState;
   hitFlashSec: number;
+  boostIgnitionSec: number;
   lastSentMs: number;
   lastSentTurnAxis: -1 | 0 | 1;
   lastSentFlying: boolean;
@@ -64,6 +67,7 @@ interface RemoteJet {
   turnRateDegPerSec: number;
   muzzleFlashSec: number;
   hitFlashSec: number;
+  boostIgnitionSec: number;
   lastPacketMs: number;
 }
 
@@ -174,6 +178,23 @@ function syncLeaderboardNow(): void {
   });
 }
 
+function cycleMainJet(): boolean {
+  if (ownedJets.length <= 1) return false;
+  const nextId = cycleFleetJetId(
+    ownedJets.map((j) => j.id),
+    mainJetId
+  );
+  if (!nextId || nextId === mainJetId) return false;
+  const next = ownedJets.find((j) => j.id === nextId);
+  if (!next) return false;
+  mainJetId = next.id;
+  targetingJetId = null;
+  syncFlightControlsUI();
+  recenterOnJet();
+  hud.showToast(`✈ Switched to ${next.label}`);
+  return true;
+}
+
 const hud = new HudPanelsController({
   onSelectJet: (jetId) => {
     const target = ownedJets.find((j) => j.id === jetId);
@@ -187,15 +208,7 @@ const hud = new HudPanelsController({
     deleteParkedJet(jetId);
   },
   onCycleMainJet: () => {
-    if (ownedJets.length <= 1) return;
-    const idx = ownedJets.findIndex((j) => j.id === mainJetId);
-    const next = ownedJets[(idx + 1) % ownedJets.length];
-    if (next) {
-      mainJetId = next.id;
-      targetingJetId = null;
-      syncFlightControlsUI();
-      recenterOnJet();
-    }
+    cycleMainJet();
   },
   onRecenter: () => recenterOnJet(),
   onToggleOrientation: () => {
@@ -341,6 +354,7 @@ function upsertRemoteJet(net: NetJetState): void {
       turnRateDegPerSec: net.turnRateDegPerSec,
       muzzleFlashSec: 0,
       hitFlashSec: 0,
+      boostIgnitionSec: 0,
       lastPacketMs: now,
     });
     return;
@@ -348,6 +362,9 @@ function upsertRemoteJet(net: NetJetState): void {
 
   if (!existing.jet.flying && net.flying) {
     existing.jet.trail = [{ lat: net.lat, lng: net.lng }];
+  }
+  if (existing.jet.boostPhase !== 'boosting' && net.boostPhase === 'boosting' && net.flying) {
+    existing.boostIgnitionSec = AFTERBURNER_IGNITION_DURATION_SEC;
   }
   existing.ownerCallsign = net.ownerCallsign;
   existing.parentTerritoryId = net.parentTerritoryId;
@@ -411,6 +428,7 @@ function hydrateLocalJetFromNet(net: NetJetState): LocalJet {
     jet,
     gun: createGunState(),
     hitFlashSec: 0,
+    boostIgnitionSec: 0,
     lastSentMs: performance.now(),
     lastSentTurnAxis: 0,
     lastSentFlying: jet.flying,
@@ -609,6 +627,7 @@ const mp = new MultiplayerClient({
           jet: createParkedJet(sj.lat, sj.lng, sj.headingDeg, sj.parentTerritoryId),
           gun: createGunState(),
           hitFlashSec: 0,
+          boostIgnitionSec: 0,
           lastSentMs: performance.now(),
           lastSentTurnAxis: 0,
           lastSentFlying: false,
@@ -789,6 +808,7 @@ function createOwnedJetAt(
     jet: createParkedJet(lat, lng, headingDeg, parentTerritoryId),
     gun: createGunState(),
     hitFlashSec: 0,
+    boostIgnitionSec: 0,
     lastSentMs: 0,
     lastSentTurnAxis: 0,
     lastSentFlying: false,
@@ -1137,14 +1157,29 @@ mapCanvas.addEventListener('pointerup', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
-  const tag = (e.target as HTMLElement | null)?.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+  const target = e.target as HTMLElement | null;
+  const tag = target?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+    return;
+  }
 
   const key = e.key.toLowerCase();
   const main = getMainLocalJet();
   if (key === 'escape' && targetingJetId) {
     targetingJetId = null;
     mapCanvas.style.cursor = '';
+  } else if (
+    key === 's' &&
+    e.shiftKey &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    !e.repeat &&
+    currentUser &&
+    spawnModal.classList.contains('hidden')
+  ) {
+    e.preventDefault();
+    cycleMainJet();
   } else if (key === ' ' && !e.repeat && main && !main.jet.flying) {
     e.preventDefault();
     flightInput.suppressSpaceBoostUntilRelease();
@@ -1171,6 +1206,7 @@ function stepRemoteJets(dt: number): void {
   for (const rj of remoteJets.values()) {
     rj.muzzleFlashSec = Math.max(0, rj.muzzleFlashSec - dt);
     rj.hitFlashSec = Math.max(0, rj.hitFlashSec - dt);
+    rj.boostIgnitionSec = Math.max(0, rj.boostIgnitionSec - dt);
 
     const jet = rj.jet;
     if (!jet.flying) {
@@ -1242,12 +1278,17 @@ function frame(nowMs: number): void {
 
   for (const local of ownedJets) {
     local.hitFlashSec = Math.max(0, local.hitFlashSec - dt);
+    local.boostIgnitionSec = Math.max(0, local.boostIgnitionSec - dt);
     const isMain = local.id === mainJetId;
     const localTurn: -1 | 0 | 1 = isMain ? turnAxis : 0;
     if (isMain && local.jet.flying && throttleAxis !== 0) {
       setJetThrottleSpeed(local.jet, local.jet.throttleSpeedKmh + throttleAxis * 1200 * dt);
     }
+    const prevBoostPhase = local.jet.boostPhase;
     stepJet(local.jet, localTurn, dt, isMain && boosting);
+    if (local.jet.flying && prevBoostPhase !== 'boosting' && local.jet.boostPhase === 'boosting') {
+      local.boostIgnitionSec = AFTERBURNER_IGNITION_DURATION_SEC;
+    }
 
     if (local.jet.flying && local.jet.landingTargetTerritoryId) {
       const targetTerr = ownedTerritories.get(local.jet.landingTargetTerritoryId);
@@ -1418,6 +1459,7 @@ function frame(nowMs: number): void {
       isMain: local.id === mainJetId,
       muzzleFlashSec: local.gun.muzzleFlashSec,
       hitFlashSec: local.hitFlashSec,
+      boostIgnitionSec: local.boostIgnitionSec,
     });
   }
   for (const rj of remoteJets.values()) {
@@ -1429,6 +1471,7 @@ function frame(nowMs: number): void {
       isMain: false,
       muzzleFlashSec: rj.muzzleFlashSec,
       hitFlashSec: rj.hitFlashSec,
+      boostIgnitionSec: rj.boostIgnitionSec,
     });
   }
 
@@ -1465,6 +1508,7 @@ requestAnimationFrame(frame);
       ownedJetsCount: ownedJets.length,
       remoteJetsCount: remoteJets.size,
       respawnCountdownSec,
+      boostIgnitionSec: main?.boostIgnitionSec ?? 0,
       jet: main?.jet ?? null,
       mode: mapController.getMode(),
       following: mapController.isFollowing(),
