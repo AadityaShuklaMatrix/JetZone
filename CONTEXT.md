@@ -41,7 +41,8 @@
 - Execute **Gameplay, World & Admin Expansion (6 Staged Upgrades)** in `docs/superpowers/plans/2026-12-20-globejet.md` one stage at a time:
   - **Stage A (DONE — `master@b8fc0a5`):** `Shift+S` aircraft switch (chat/modal-safe) + afterburner boost ignition flash, expanding shockwave ring, and damped ~140 ms surge/kick.
   - **Stage B (DONE — `master@c5205bf`):** Play-without-login (Guest Mode via `POST /api/auth/guest`, 30-min offline guest cleanup, rate limits) + one-click in-place Email/Google upgrade (`Guest — Sign In to Save` pill) preserving live base, fleet, and WebSocket; boost bonus raised to **+3,000 km/h** (up to 6,000 km/h boosted).
-  - **Stage C (NEXT):** Land-only territory placement (client vector check + server $O(1)$ offline land mask).
+  - **Stage B.5 (NEXT — Real-Time Sync, Low Ping & Global Scale):** 60s disconnect grace cleanup DONE (`master@9f34885`); **P1** (background-tab clock + instant catch-up, 15 Hz half-ping prediction, `locationHint: 'apac'`), **P2** (Unified Cloudflare D1 account DB for global Admin Panel), **P3** (100 km spatial interest management, server-rewind lag compensation, binary packets), **P4** (seamless cross-region Earth sector handoff + ghost borders).
+  - **Stage C:** Land-only territory placement (client vector check + server $O(1)$ offline land mask).
   - **Stage D:** Smart supply drops (Ammo, Missiles, +15s Extra Boost; ≥25 km from new spawn, 30 km player/dedup radius, 50 km named-location broadcast + live directional arrow on floating card).
   - **Stage E:** City bombing, multi-stage realistic explosion FX, and spatially-bounded persistent ground damage.
   - **Stage F:** High-security Admin Command Panel (live $O(1)$ stats, zero-trust allowlist + 2FA/Access gate, separate short-lived sessions, live account moderation, immutable audit log).
