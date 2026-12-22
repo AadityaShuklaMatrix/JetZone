@@ -8,14 +8,14 @@
 - `docs/superpowers/plans/GameSafetyUpdateSprint.md` — Completed 4-step hardening sprint with every fixed flaw marked `[x]` and linked to its `master` commit hash (tagged `v0.8-safe-baseline`).
 - `docs/superpowers/specs/2026-12-20-globejet-design.md` — Full gameplay and rules specification.
 - `AGENTS.md` & `GEMINI.md` — 100k-concurrent-player scale rules, strict exhaustive testing rules, plan/fix commit-hash tracking rule, and MapLibre 60 FPS guardrails.
-- `server/gameWorld.ts` — Hardened, runtime-agnostic game simulation (`GameWorldCore`): accounts (`O(1)` `accountsByGoogleSub`), sessions, $O(1)$ per-socket WebSocket flood rate limiter (`60` burst, `40/s` refill, `4008` kick), strict `JOIN`/`JET_UPDATE`/`SHOT_FIRED`/`DELETE_JET` validation, `33ms` combat (`5 HP/hit`), `TERRITORY_CAPTURED`, `+10 HP/s` repair, and true-speed offline return-to-base autopilot.
+- `server/gameWorld.ts` — Hardened, runtime-agnostic game simulation (`GameWorldCore`): accounts (`O(1)` `accountsByGoogleSub`), sessions, $O(1)$ per-socket WebSocket flood rate limiter (`60` burst, `40/s` refill, `4008` kick), strict `JOIN`/`JET_UPDATE`/`SHOT_FIRED`/`DELETE_JET` validation, `33ms` combat (`5 HP/hit`), `TERRITORY_CAPTURED`, `+10 HP/s` repair, true-speed offline return-to-base autopilot, and 60s disconnect grace period (`PLAYER_DESPAWNED` auto-cleanup).
 - `server/auth.ts` — Web Crypto API auth (`PBKDF2-SHA256`, `HttpOnly` cookies, Google OAuth 2.0, `Origin` checks, `429` login/register rate limiting, safe `googleSub`/email linking).
 - `server/wsPlugin.ts`, `worker/index.ts`, `wrangler.jsonc` — Local Vite WS/auth plugin (`data/local-world.json`) and Cloudflare Worker + SQLite Durable Object (`GameWorld`) configured for `jetzone.fun` (`64 KB` WS cap, `Origin` checks, expired-session pruning).
 - `src/netProtocol.ts`, `src/multiplayerClient.ts`, `src/territoryRegion.ts` — Shared network types, authenticated WS client, and natural ~24–26 km² territory ray-snapper.
 - `src/flightModel.ts`, `src/flightInput.ts`, `src/weapons.ts` — Pure jet flight physics (1,000–3,000 km/h throttle, +3,000 km/h 15s Hold-to-Boost, waypoint + 5 km orbit, landing autopilot) and tangent guns.
 - `src/authModal.ts`, `src/hudPanels.ts`, `src/main.ts` — Isolated UI controllers (`AuthModalController`, `HudPanelsController`) and slim Core Engine orchestrator (~950 lines).
 - `src/flightCanvas.ts`, `src/minimap.ts`, `src/mapController.ts`, `index.html`, `src/style.css` — 60 FPS HiDPI canvas overlay, zero-tile global radar minimap, and fast vector map.
-- `tests/` — **41 strict Vitest tests** (`flightModel`, `weapons`, `gameWorld.security`, `auth.security`, `lockfile`) gating `npm run build` (including Guest Mode/promotion/expiry, `package.json` ↔ `package-lock.json` sync & `npm@10` peer-dependency compatibility).
+- `tests/` — **43 strict Vitest tests** (`flightModel`, `weapons`, `gameWorld.security`, `auth.security`, `lockfile`) gating `npm run build` (including 60s disconnect grace period, Guest Mode/promotion/expiry, `package.json` ↔ `package-lock.json` sync & `npm@10` peer-dependency compatibility).
 
 ## Game Safety Update Sprint — Detailed Summary (`v0.8-safe-baseline`)
 1. **Server Security, Anti-Cheat & Offline Physics (`master@bfd21eb`):**
@@ -35,7 +35,7 @@
 ## Current Project State & Git Status
 - **Branch:** `master` synced with `https://github.com/AadityaShuklaMatrix/JetZone.git`, safe baseline tagged `v0.8-safe-baseline`.
 - **Tactical HUD Redesign:** Categories 1, 2, & 3 complete (Category 3: chamfered hexagonal action dock, tactical scale bar, full-width status footer with live `PING`/`PONG` and rate-limited `CHAT` — `master@e9dbc30`); **Category 4 (On-Map Tactical Visuals)** is next.
-- **Dev server & build:** `npm run dev` at `http://127.0.0.1:5173/`; `npm test` (41 Vitest tests, Vitest 4.1.x synced for Cloudflare `npm@10.9.2 ci`) and `npm run build` pass cleanly.
+- **Dev server & build:** `npm run dev` at `http://127.0.0.1:5173/`; `npm test` (43 Vitest tests, Vitest 4.1.x synced for Cloudflare `npm@10.9.2 ci`) and `npm run build` pass cleanly; 60s disconnect grace cleanup landed in `master@9f34885`.
 
 ## Next Steps
 - Execute **Gameplay, World & Admin Expansion (6 Staged Upgrades)** in `docs/superpowers/plans/2026-12-20-globejet.md` one stage at a time:
