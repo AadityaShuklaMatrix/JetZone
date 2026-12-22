@@ -1,14 +1,16 @@
 import type { AuthMeResponse, AuthUser } from '../src/netProtocol';
-import type { GameWorldCore } from './gameWorld';
+import type { GameWorldCore, UserAccount } from './gameWorld';
 
 export const SESSION_COOKIE_NAME = 'jetzone_session';
 export const OAUTH_STATE_COOKIE_NAME = 'jetzone_oauth_state';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const GUEST_SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const PBKDF2_ITERATIONS = 100_000;
 const MAX_PASSWORD_LEN = 128;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const LOGIN_MAX_PER_WINDOW = 10;
 const REGISTER_MAX_PER_WINDOW = 5;
+const GUEST_MAX_PER_WINDOW = 5;
 
 const authRateBuckets = new Map<string, number[]>();
 
@@ -173,8 +175,8 @@ export function parseCookies(cookieHeader: string | null): Record<string, string
   return cookies;
 }
 
-export function buildSessionCookie(token: string, isHttps: boolean): string {
-  const maxAge = Math.floor(SESSION_TTL_MS / 1000);
+export function buildSessionCookie(token: string, isHttps: boolean, ttlMs = SESSION_TTL_MS): string {
+  const maxAge = Math.floor(ttlMs / 1000);
   const secure = isHttps ? '; Secure' : '';
   return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
 }
@@ -228,22 +230,47 @@ function jsonResponse(body: unknown, status = 200, extraHeaders?: Record<string,
   return new Response(JSON.stringify(body), { status, headers });
 }
 
-export async function authenticateRequest(
+function toAuthUser(account: UserAccount): AuthUser {
+  return {
+    id: account.id,
+    email: account.authProvider === 'guest' ? '' : account.email,
+    callsign: account.callsign,
+    authProvider: account.authProvider,
+    isGuest: account.authProvider === 'guest',
+  };
+}
+
+function generateGuestCallsign(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(4);
+  crypto.getRandomValues(bytes);
+  let suffix = '';
+  for (let i = 0; i < bytes.length; i++) {
+    suffix += chars[bytes[i] % chars.length];
+  }
+  return `GUEST-${suffix}`;
+}
+
+async function getSessionAccountFromCookie(
   cookieHeader: string | null,
   world: GameWorldCore
-): Promise<AuthUser | null> {
+): Promise<{ account: UserAccount; tokenHash: string } | null> {
   const cookies = parseCookies(cookieHeader);
   const rawToken = cookies[SESSION_COOKIE_NAME];
   if (!rawToken) return null;
   const tokenHash = await sha256Hex(rawToken);
   const account = world.getAccountBySessionHash(tokenHash, Date.now());
   if (!account) return null;
-  return {
-    id: account.id,
-    email: account.email,
-    callsign: account.callsign,
-    authProvider: account.authProvider,
-  };
+  return { account, tokenHash };
+}
+
+export async function authenticateRequest(
+  cookieHeader: string | null,
+  world: GameWorldCore
+): Promise<AuthUser | null> {
+  const found = await getSessionAccountFromCookie(cookieHeader, world);
+  if (!found) return null;
+  return toAuthUser(found.account);
 }
 
 export async function handleAuthRequest(
@@ -269,6 +296,42 @@ export async function handleAuthRequest(
       googleEnabled,
     };
     return jsonResponse(body);
+  }
+
+  if (pathname === '/api/auth/guest' && request.method === 'POST') {
+    world.pruneExpiredGuests(Date.now());
+    const existing = await getSessionAccountFromCookie(request.headers.get('cookie'), world);
+    if (existing) {
+      return jsonResponse({
+        authenticated: true,
+        user: toAuthUser(existing.account),
+        googleEnabled,
+      });
+    }
+
+    const clientKey = getClientKey(request);
+    if (!checkRateLimit(`guest:${clientKey}`, GUEST_MAX_PER_WINDOW)) {
+      return jsonResponse({ error: 'Too many guest sessions created. Please wait a minute and try again.' }, 429);
+    }
+
+    const callsign = generateGuestCallsign();
+    const guestEmail = `guest_${generateToken(8)}@guest.jetzone.local`;
+    const account = world.createAccount({
+      email: guestEmail,
+      callsign,
+      passwordHash: null,
+      authProvider: 'guest',
+    });
+
+    const rawToken = generateToken(32);
+    const tokenHash = await sha256Hex(rawToken);
+    world.createSession(tokenHash, account.id, Date.now() + GUEST_SESSION_TTL_MS);
+
+    return jsonResponse(
+      { authenticated: true, user: toAuthUser(account), googleEnabled },
+      201,
+      { 'Set-Cookie': buildSessionCookie(rawToken, isHttps, GUEST_SESSION_TTL_MS) }
+    );
   }
 
   if (pathname === '/api/auth/register' && request.method === 'POST') {
@@ -302,25 +365,37 @@ export async function handleAuthRequest(
 
     const callsign = sanitizeCallsign(payload.callsign, email);
     const passwordHash = await hashPassword(password);
-    const account = world.createAccount({
-      email,
-      callsign,
-      passwordHash,
-      authProvider: 'email',
-    });
+
+    // If the caller is currently playing as a guest, promote their live account in-place
+    // so their territories, jets, and active WebSocket stay intact.
+    const existingSession = await getSessionAccountFromCookie(request.headers.get('cookie'), world);
+    let account: UserAccount | null = null;
+    if (existingSession && existingSession.account.authProvider === 'guest') {
+      account = world.promoteGuestAccount(existingSession.account.id, {
+        email,
+        callsign,
+        passwordHash,
+        authProvider: 'email',
+      });
+      if (account) {
+        world.deleteSession(existingSession.tokenHash);
+      }
+    }
+    if (!account) {
+      account = world.createAccount({
+        email,
+        callsign,
+        passwordHash,
+        authProvider: 'email',
+      });
+    }
 
     const rawToken = generateToken(32);
     const tokenHash = await sha256Hex(rawToken);
     world.createSession(tokenHash, account.id, Date.now() + SESSION_TTL_MS);
 
-    const user: AuthUser = {
-      id: account.id,
-      email: account.email,
-      callsign: account.callsign,
-      authProvider: account.authProvider,
-    };
     return jsonResponse(
-      { authenticated: true, user, googleEnabled },
+      { authenticated: true, user: toAuthUser(account), googleEnabled },
       201,
       { 'Set-Cookie': buildSessionCookie(rawToken, isHttps) }
     );
@@ -357,14 +432,8 @@ export async function handleAuthRequest(
     const tokenHash = await sha256Hex(rawToken);
     world.createSession(tokenHash, account.id, Date.now() + SESSION_TTL_MS);
 
-    const user: AuthUser = {
-      id: account.id,
-      email: account.email,
-      callsign: account.callsign,
-      authProvider: account.authProvider,
-    };
     return jsonResponse(
-      { authenticated: true, user, googleEnabled },
+      { authenticated: true, user: toAuthUser(account), googleEnabled },
       200,
       { 'Set-Cookie': buildSessionCookie(rawToken, isHttps) }
     );
@@ -485,13 +554,28 @@ export async function handleAuthRequest(
         account = existingByEmail;
       } else {
         const callsign = sanitizeCallsign(profile.given_name || profile.name, email);
-        account = world.createAccount({
-          email,
-          callsign,
-          passwordHash: null,
-          googleSub,
-          authProvider: 'google',
-        });
+        const existingGuest = await getSessionAccountFromCookie(request.headers.get('cookie'), world);
+        if (existingGuest && existingGuest.account.authProvider === 'guest') {
+          account = world.promoteGuestAccount(existingGuest.account.id, {
+            email,
+            callsign,
+            passwordHash: null,
+            googleSub,
+            authProvider: 'google',
+          });
+          if (account) {
+            world.deleteSession(existingGuest.tokenHash);
+          }
+        }
+        if (!account) {
+          account = world.createAccount({
+            email,
+            callsign,
+            passwordHash: null,
+            googleSub,
+            authProvider: 'google',
+          });
+        }
       }
     }
 

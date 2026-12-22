@@ -15,7 +15,7 @@ export interface UserAccount {
   callsign: string;
   passwordHash: string | null;
   googleSub: string | null;
-  authProvider: 'email' | 'google';
+  authProvider: 'email' | 'google' | 'guest';
   nextJetSeq: number;
   createdAtMs: number;
 }
@@ -36,8 +36,10 @@ export interface PersistedWorldSnapshot {
 export interface WorldPersistence {
   loadAll(): PersistedWorldSnapshot;
   saveAccount(account: UserAccount): void;
+  deleteAccount(id: string): void;
   saveSession(session: UserSession): void;
   deleteSession(tokenHash: string): void;
+  deleteSessionsForUser(userId: string): void;
   saveTerritory(territory: NetTerritory): void;
   deleteTerritory(id: string): void;
   saveJet(jet: NetJetState): void;
@@ -67,7 +69,7 @@ const METERS_PER_DEG_LAT = 111_320;
 const BULLET_DAMAGE = 5;
 const BULLET_MAX_RANGE_KM = 4;
 const BULLET_MIN_SPEED_KMH = 3000;
-const BULLET_MAX_SPEED_KMH = 6600;
+const BULLET_MAX_SPEED_KMH = 8600;
 const BULLET_MAX_AMMO = 40;
 const BULLET_REFILL_AMOUNT = 10;
 const BULLET_REFILL_INTERVAL_MS = 10_000;
@@ -77,7 +79,7 @@ const REPAIR_TICK_MS = 500;
 const REPAIR_HP_PER_TICK = 5; // +10 HP/sec while landed
 const WIPEOUT_RESPAWN_DELAY_SEC = 15;
 const CRUISE_SPEED_KMH = 1000;
-const MAX_JET_SPEED_KMH = 4200; // 3000 max throttle + 1000 boost + margin
+const MAX_JET_SPEED_KMH = 6200; // 3000 max throttle + 3000 boost + margin
 const MAX_TURN_RATE_DEG_PER_SEC = 150;
 const MAX_OWNED_JETS = 6;
 const MAX_WS_MESSAGE_BYTES = 65_536;
@@ -89,6 +91,8 @@ const CRUISE_TURN_RATE_DEG_PER_SEC = 75;
 const LANDING_TOUCHDOWN_RADIUS_KM = 0.35;
 const AUTOPILOT_BROADCAST_MS = 250;
 const AUTOPILOT_PERSIST_MS = 2000;
+export const GUEST_IDLE_TTL_MS = 30 * 60 * 1000; // 30 minutes offline before guest cleanup
+const GUEST_PRUNE_INTERVAL_MS = 60_000;
 
 interface ServerJetAmmo {
   ammo: number;
@@ -246,11 +250,13 @@ export class GameWorldCore {
   private readonly lastChatAtMs = new Map<string, number>();
   private readonly activeBullets: ServerBullet[] = [];
   private readonly jetAmmo = new Map<string, ServerJetAmmo>();
+  private readonly offlineGuestExpiryMs = new Map<string, number>();
 
   private lastSimMs = Date.now();
   private lastRepairMs = Date.now();
   private lastAutopilotBroadcastMs = 0;
   private lastAutopilotPersistMs = 0;
+  private lastGuestPruneMs = 0;
 
   constructor(persistence: WorldPersistence) {
     this.persistence = persistence;
@@ -259,14 +265,17 @@ export class GameWorldCore {
 
   private hydrate(): void {
     const snap = this.persistence.loadAll();
+    const now = Date.now();
     for (const acc of snap.accounts) {
       this.accounts.set(acc.id, acc);
       this.accountsByEmail.set(acc.email.toLowerCase(), acc);
       if (acc.googleSub) {
         this.accountsByGoogleSub.set(acc.googleSub, acc);
       }
+      if (acc.authProvider === 'guest') {
+        this.offlineGuestExpiryMs.set(acc.id, acc.createdAtMs + GUEST_IDLE_TTL_MS);
+      }
     }
-    const now = Date.now();
     for (const sess of snap.sessions) {
       if (sess.expiresAtMs > now) {
         this.sessions.set(sess.tokenHash, sess);
@@ -281,6 +290,7 @@ export class GameWorldCore {
       jet.pitStopTimerSec = null;
       this.jets.set(jet.id, jet);
     }
+    this.pruneExpiredGuests(now);
   }
 
   // ---- Account & Session Management ----
@@ -303,13 +313,14 @@ export class GameWorldCore {
     callsign: string;
     passwordHash: string | null;
     googleSub?: string | null;
-    authProvider: 'email' | 'google';
+    authProvider: 'email' | 'google' | 'guest';
   }): UserAccount {
     const normalizedEmail = params.email.toLowerCase();
     const existing = this.accountsByEmail.get(normalizedEmail);
     if (existing) {
       return existing;
     }
+    const now = Date.now();
     const id = `u_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
     const account: UserAccount = {
       id,
@@ -319,15 +330,129 @@ export class GameWorldCore {
       googleSub: params.googleSub ?? null,
       authProvider: params.authProvider,
       nextJetSeq: 2,
-      createdAtMs: Date.now(),
+      createdAtMs: now,
     };
     this.accounts.set(account.id, account);
     this.accountsByEmail.set(account.email, account);
     if (account.googleSub) {
       this.accountsByGoogleSub.set(account.googleSub, account);
     }
+    if (account.authProvider === 'guest') {
+      this.offlineGuestExpiryMs.set(account.id, now + GUEST_IDLE_TTL_MS);
+    }
     this.persistence.saveAccount(account);
     return account;
+  }
+
+  /**
+   * Promotes an existing guest account into a permanent email or Google account in-place.
+   * Keeps the exact same user ID, active WebSocket, territories, and jets intact.
+   */
+  public promoteGuestAccount(
+    userId: string,
+    params: {
+      email: string;
+      callsign: string;
+      passwordHash: string | null;
+      googleSub?: string | null;
+      authProvider: 'email' | 'google';
+    }
+  ): UserAccount | null {
+    const account = this.accounts.get(userId);
+    if (!account || account.authProvider !== 'guest') return null;
+
+    const normalizedEmail = params.email.toLowerCase();
+    const emailOwner = this.accountsByEmail.get(normalizedEmail);
+    if (emailOwner && emailOwner.id !== account.id) {
+      return null;
+    }
+    if (params.googleSub) {
+      const subOwner = this.accountsByGoogleSub.get(params.googleSub);
+      if (subOwner && subOwner.id !== account.id) {
+        return null;
+      }
+    }
+
+    const oldEmail = account.email.toLowerCase();
+    this.accountsByEmail.delete(oldEmail);
+
+    account.email = normalizedEmail;
+    account.callsign = params.callsign;
+    account.passwordHash = params.passwordHash;
+    account.googleSub = params.googleSub ?? null;
+    account.authProvider = params.authProvider;
+
+    this.accountsByEmail.set(normalizedEmail, account);
+    if (account.googleSub) {
+      this.accountsByGoogleSub.set(account.googleSub, account);
+    }
+    this.offlineGuestExpiryMs.delete(account.id);
+    this.persistence.saveAccount(account);
+
+    for (const terr of this.territories.values()) {
+      if (terr.ownerId === account.id) {
+        terr.ownerCallsign = account.callsign;
+        this.persistence.saveTerritory(terr);
+      }
+    }
+    for (const jet of this.jets.values()) {
+      if (jet.ownerId === account.id) {
+        jet.ownerCallsign = account.callsign;
+        this.persistence.saveJet(jet);
+        this.broadcastExcept(account.id, { type: 'JET_STATE', jet });
+      }
+    }
+
+    return account;
+  }
+
+  /**
+   * O(offline guests) cleanup: removes unsaved guest accounts that have been offline
+   * longer than GUEST_IDLE_TTL_MS along with their sessions, territories, and jets.
+   */
+  public pruneExpiredGuests(nowMs: number = Date.now()): number {
+    this.lastGuestPruneMs = nowMs;
+    let pruned = 0;
+    for (const [userId, expiresAt] of this.offlineGuestExpiryMs) {
+      if (expiresAt > nowMs) continue;
+      if (this.connected.has(userId)) {
+        this.offlineGuestExpiryMs.delete(userId);
+        continue;
+      }
+      const account = this.accounts.get(userId);
+      this.offlineGuestExpiryMs.delete(userId);
+      if (!account || account.authProvider !== 'guest') continue;
+
+      this.accounts.delete(userId);
+      this.accountsByEmail.delete(account.email.toLowerCase());
+      if (account.googleSub) {
+        this.accountsByGoogleSub.delete(account.googleSub);
+      }
+      for (const [tokenHash, sess] of this.sessions) {
+        if (sess.userId === userId) {
+          this.sessions.delete(tokenHash);
+        }
+      }
+      this.persistence.deleteSessionsForUser(userId);
+
+      for (const [terrId, terr] of this.territories) {
+        if (terr.ownerId === userId) {
+          this.territories.delete(terrId);
+          this.persistence.deleteTerritory(terrId);
+        }
+      }
+      for (const [jetId, jet] of this.jets) {
+        if (jet.ownerId === userId) {
+          this.jets.delete(jetId);
+          this.jetAmmo.delete(jetId);
+          this.persistence.deleteJet(jetId);
+          this.broadcastAll({ type: 'JET_DELETED', jetId, ownerId: userId });
+        }
+      }
+      this.persistence.deleteAccount(userId);
+      pruned++;
+    }
+    return pruned;
   }
 
   public createSession(tokenHash: string, userId: string, expiresAtMs: number): void {
@@ -434,6 +559,7 @@ export class GameWorldCore {
     // Register the new socket BEFORE closing the old one so prev's close handler
     // sees a different socketId and never triggers disconnect return-to-base.
     this.connected.set(userId, socket);
+    this.offlineGuestExpiryMs.delete(userId);
     this.socketRateLimits.set(userId, {
       tokens: WS_RATE_BURST,
       lastRefillMs: Date.now(),
@@ -505,6 +631,10 @@ export class GameWorldCore {
     this.lastChatAtMs.delete(userId);
 
     const now = Date.now();
+    const account = this.accounts.get(userId);
+    if (account?.authProvider === 'guest') {
+      this.offlineGuestExpiryMs.set(userId, now + GUEST_IDLE_TTL_MS);
+    }
     for (const jet of this.jets.values()) {
       if (jet.ownerId !== userId || !jet.flying) continue;
 
@@ -955,6 +1085,10 @@ export class GameWorldCore {
       if (this.hasRepairingJets()) {
         this.stepRepairs(nowMs);
       }
+    }
+
+    if (this.offlineGuestExpiryMs.size > 0 && nowMs - this.lastGuestPruneMs >= GUEST_PRUNE_INTERVAL_MS) {
+      this.pruneExpiredGuests(nowMs);
     }
 
     return this.hasActiveSimulation();

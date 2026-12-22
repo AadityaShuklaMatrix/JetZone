@@ -19,10 +19,21 @@
     <!-- Pilot Account Sign-In / Sign-Up Overlay -->
     <div id="auth-modal" class="spawn-modal">
       <div class="spawn-card auth-card">
-        <div class="spawn-title">JETZONE PILOT ACCESS</div>
-        <p class="spawn-desc">
-          Sign in to save your territories and fleet across sessions. If you disconnect while flying, your jets automatically return to base and land.
+        <div class="auth-header-row">
+          <div id="auth-modal-title" class="spawn-title">JETZONE PILOT ACCESS</div>
+          <button id="btn-auth-close" type="button" class="auth-close-btn hidden" title="Return to flight" aria-label="Close">✕</button>
+        </div>
+        <p id="auth-modal-desc" class="spawn-desc">
+          Fly right away as a guest, or sign in to save your territories and fleet across sessions.
         </p>
+
+        <div id="guest-entry-wrap" class="guest-entry-wrap">
+          <button id="btn-guest-play" type="button" class="guest-play-btn">
+            ✈ Play as Guest (Instant Flight)
+          </button>
+          <div class="guest-entry-hint">No sign-up needed — link an account anytime to save your base &amp; fleet.</div>
+          <div class="divider"><span>or sign in to save progress</span></div>
+        </div>
 
         <div class="auth-tabs" role="tablist">
           <button id="tab-signin" type="button" class="auth-tab active" role="tab" aria-selected="true">
@@ -101,6 +112,10 @@
       </div>
 
       <div class="cmd-right">
+        <button id="btn-guest-save" class="cmd-guest-save-btn hidden" type="button" title="Link an Email or Google account to permanently save your base and fleet">
+          <span class="cmd-guest-dot" aria-hidden="true"></span>
+          <span>Guest — Sign In to Save</span>
+        </button>
         <div class="cmd-clock" title="Local cockpit time">
           <svg class="cmd-clock-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
             <circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.6" />
@@ -146,7 +161,7 @@
         <div><span>Steer</span><kbd>A / D</kbd></div>
         <div><span>Speed (1k–3k)</span><kbd>W / S</kbd></div>
         <div><span>Fire Guns</span><kbd>Hold F</kbd></div>
-        <div><span>+1,000 Boost</span><kbd>Hold Space</kbd></div>
+        <div><span>+3,000 Boost</span><kbd>Hold Space</kbd></div>
         <div><span>Land &amp; Repair</span><kbd>L</kbd></div>
         <div><span>Switch Plane</span><kbd>Shift+S</kbd></div>
       </div>
@@ -323,14 +338,14 @@
           </span>
         </button>
 
-        <button id="btn-boost" class="dock-hex-btn dock-boost ready" type="button" title="Hold Space for +1,000 km/h Boost (up to 15s)">
+        <button id="btn-boost" class="dock-hex-btn dock-boost ready" type="button" title="Hold Space for +3,000 km/h Boost (up to 15s)">
           <span class="dock-hex-inner">
             <svg class="dock-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M13.5 2.5L5.5 13H11.5L10.5 21.5L18.5 11H12.5L13.5 2.5Z" fill="currentColor" />
             </svg>
             <span class="dock-text">
               <span class="dock-label" id="boost-title">BOOST (SPACE)</span>
-              <span class="dock-sub" id="boost-sub">15.0s • +1K</span>
+              <span class="dock-sub" id="boost-sub">15.0s • +3K</span>
             </span>
           </span>
         </button>

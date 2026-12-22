@@ -79,7 +79,12 @@ class SqliteWorldPersistence implements WorldPersistence {
         callsign: row.callsign,
         passwordHash: row.password_hash,
         googleSub: row.google_sub,
-        authProvider: row.auth_provider === 'google' ? 'google' : 'email',
+        authProvider:
+          row.auth_provider === 'google'
+            ? 'google'
+            : row.auth_provider === 'guest'
+              ? 'guest'
+              : 'email',
         nextJetSeq: row.next_jet_seq,
         createdAtMs: row.created_at_ms,
       });
@@ -148,6 +153,10 @@ class SqliteWorldPersistence implements WorldPersistence {
     );
   }
 
+  public deleteAccount(id: string): void {
+    this.sql.exec('DELETE FROM users WHERE id = ?', id);
+  }
+
   public saveSession(session: UserSession): void {
     this.sql.exec(
       `INSERT INTO sessions (token_hash, user_id, expires_at_ms)
@@ -163,6 +172,10 @@ class SqliteWorldPersistence implements WorldPersistence {
 
   public deleteSession(tokenHash: string): void {
     this.sql.exec('DELETE FROM sessions WHERE token_hash = ?', tokenHash);
+  }
+
+  public deleteSessionsForUser(userId: string): void {
+    this.sql.exec('DELETE FROM sessions WHERE user_id = ?', userId);
   }
 
   public saveTerritory(territory: NetTerritory): void {

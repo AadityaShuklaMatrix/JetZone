@@ -218,6 +218,11 @@ const hud = new HudPanelsController({
   onSignOut: () => {
     void authModal.signOut();
   },
+  onGuestSave: () => {
+    if (currentUser?.isGuest) {
+      authModal.showUpgrade();
+    }
+  },
   onAddWingman: () => handleAddWingman(),
   onTakeOff: () => handleTakeOff(),
   onLand: () => handleLandMainJet(),
@@ -246,14 +251,40 @@ const hud = new HudPanelsController({
 
 const authModal = new AuthModalController({
   onAuthenticated: (user) => {
+    const wasSameUserUpgrade = Boolean(
+      currentUser && currentUser.id === user.id && currentUser.isGuest && !user.isGuest
+    );
+    const switchedAccount = Boolean(currentUser && currentUser.id !== user.id);
+
+    if (wasSameUserUpgrade) {
+      // Seamless in-place guest upgrade: keep live WebSocket, base, and airborne jets intact
+      currentUser = user;
+      mp.callsign = user.callsign;
+      for (const terr of ownedTerritories.values()) {
+        terr.ownerCallsign = user.callsign;
+      }
+      hud.setPilotCallsign(user.callsign);
+      hud.setGuestSaveVisible(false);
+      syncOnlineBadge();
+      syncLeaderboardNow();
+      hud.showToast(`✓ Progress saved to ${user.callsign}!`, true);
+      return;
+    }
+
+    if (switchedAccount) {
+      resetToSignedOut();
+    }
+
     currentUser = user;
     hud.setPilotCallsign(user.callsign);
     hud.setSignOutVisible(true);
+    hud.setGuestSaveVisible(user.isGuest);
     syncOnlineBadge();
     mp.connect();
   },
   onUnauthenticated: () => {
     spawnModal.classList.add('hidden');
+    hud.setGuestSaveVisible(false);
     syncOnlineBadge();
   },
   onSignedOut: () => {
@@ -960,6 +991,7 @@ function resetToSignedOut(): void {
   sessionReplacedOverlay.classList.add('hidden');
   spawnModal.classList.add('hidden');
   hud.setSignOutVisible(false);
+  hud.setGuestSaveVisible(false);
   hud.setSignedOutReadout();
   refreshTerritoryLayers();
   syncFlightControlsUI();

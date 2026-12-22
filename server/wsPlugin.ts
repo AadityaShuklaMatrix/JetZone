@@ -73,6 +73,11 @@ class LocalJsonPersistence implements WorldPersistence {
     this.scheduleFlush();
   }
 
+  public deleteAccount(id: string): void {
+    this.state.accounts = this.state.accounts.filter((a) => a.id !== id);
+    this.scheduleFlush();
+  }
+
   public saveSession(session: UserSession): void {
     const idx = this.state.sessions.findIndex((s) => s.tokenHash === session.tokenHash);
     if (idx >= 0) this.state.sessions[idx] = { ...session };
@@ -82,6 +87,11 @@ class LocalJsonPersistence implements WorldPersistence {
 
   public deleteSession(tokenHash: string): void {
     this.state.sessions = this.state.sessions.filter((s) => s.tokenHash !== tokenHash);
+    this.scheduleFlush();
+  }
+
+  public deleteSessionsForUser(userId: string): void {
+    this.state.sessions = this.state.sessions.filter((s) => s.userId !== userId);
     this.scheduleFlush();
   }
 

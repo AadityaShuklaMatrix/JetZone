@@ -98,12 +98,12 @@ describe('flightModel — strict physics and invariants', () => {
     expect(getJetTurnRate(jet)).toBeCloseTo(MAX_CRUISE_TURN_RATE_DEG_PER_SEC, 5);
   });
 
-  it('Hold-to-Boost adds +1000 km/h, recharges when released early, and only enters cooldown on full 15s drain', () => {
+  it('Hold-to-Boost adds +3000 km/h, recharges when released early, and only enters cooldown on full 15s drain', () => {
     const jet = createParkedJet(10, 10, 90, null);
     takeOffJet(jet);
     setJetThrottleSpeed(jet, 3000);
 
-    // Hold boost for 5s (partial drain) -> should boost at 4000 km/h and NOT enter cooldown on release
+    // Hold boost for 5s (partial drain) -> should boost at 6000 km/h and NOT enter cooldown on release
     for (let i = 0; i < 100; i++) {
       stepJet(jet, 0, 0.05, true);
     }

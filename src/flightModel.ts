@@ -50,7 +50,7 @@ export interface JetState {
 export const MIN_CRUISE_SPEED_KMH = 1000;
 export const MAX_CRUISE_SPEED_KMH = 3000;
 export const CRUISE_SPEED_KMH = MIN_CRUISE_SPEED_KMH;
-export const BOOST_BONUS_KMH = 1000; // +1,000 km/h on top of current throttle speed
+export const BOOST_BONUS_KMH = 3000; // +3,000 km/h on top of current throttle speed
 export const BOOST_SPEED_KMH = CRUISE_SPEED_KMH + BOOST_BONUS_KMH;
 export const COOLDOWN_SPEED_KMH = 600;
 export const BOOST_DURATION_SEC = 15;
@@ -332,7 +332,7 @@ export function stepJet(
     jet.boostTimerSec = jet.boostFuelSec;
   }
 
-  // Smoothly blend speed toward active phase target (throttle + 1,000 km/h while boosting)
+  // Smoothly blend speed toward active phase target (throttle + 3,000 km/h while boosting)
   // On final landing approach (< 3 km from base center), slow to approach speed for a tight dead-center touchdown
   let approachSpeedKmh: number | null = null;
   if (jet.waypoint?.phase === 'landing' && turnAxis === 0) {

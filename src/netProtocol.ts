@@ -4,7 +4,8 @@ export interface AuthUser {
   id: string;
   email: string;
   callsign: string;
-  authProvider: 'email' | 'google';
+  authProvider: 'email' | 'google' | 'guest';
+  isGuest: boolean;
 }
 
 export interface AuthMeResponse {

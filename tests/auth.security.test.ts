@@ -10,6 +10,7 @@ import {
 } from '../server/auth';
 import {
   GameWorldCore,
+  GUEST_IDLE_TTL_MS,
   PersistedWorldSnapshot,
   UserAccount,
   UserSession,
@@ -34,11 +35,19 @@ class AuthTestPersistence implements WorldPersistence {
   public saveAccount(a: UserAccount): void {
     this.accounts.set(a.id, { ...a });
   }
+  public deleteAccount(id: string): void {
+    this.accounts.delete(id);
+  }
   public saveSession(s: UserSession): void {
     this.sessions.set(s.tokenHash, { ...s });
   }
   public deleteSession(tokenHash: string): void {
     this.sessions.delete(tokenHash);
+  }
+  public deleteSessionsForUser(userId: string): void {
+    for (const [k, s] of this.sessions) {
+      if (s.userId === userId) this.sessions.delete(k);
+    }
   }
   public saveTerritory(t: NetTerritory): void {
     this.territories.set(t.id, { ...t });
@@ -258,5 +267,269 @@ describe('server/auth — strict password, session, origin, and rate-limit secur
     expect(persistence.sessions.has('valid-hash-1')).toBe(true);
     expect(reloaded.getAccountBySessionHash('expired-hash-1', Date.now())).toBeNull();
     expect(reloaded.getAccountBySessionHash('valid-hash-1', Date.now())?.id).toBe(acc.id);
+  });
+
+  it('creates guest sessions with rate limiting, origin checks, and idempotent cookie reuse', async () => {
+    // Cross-origin guest creation blocked (403)
+    const crossOriginRes = await handleAuthRequest(
+      new Request('https://jetzone.fun/api/auth/guest', {
+        method: 'POST',
+        headers: { Origin: 'https://evil.example', 'cf-connecting-ip': '2.2.2.2' },
+      }),
+      world,
+      {}
+    );
+    expect(crossOriginRes.status).toBe(403);
+
+    // Legitimate guest creation succeeds (201)
+    const guestRes = await handleAuthRequest(
+      new Request('https://jetzone.fun/api/auth/guest', {
+        method: 'POST',
+        headers: { Origin: 'https://jetzone.fun', 'cf-connecting-ip': '2.2.2.2' },
+      }),
+      world,
+      {}
+    );
+    expect(guestRes.status).toBe(201);
+    const body = (await guestRes.json()) as {
+      authenticated: boolean;
+      user: { id: string; callsign: string; email: string; authProvider: string; isGuest: boolean };
+    };
+    expect(body.authenticated).toBe(true);
+    expect(body.user.isGuest).toBe(true);
+    expect(body.user.authProvider).toBe('guest');
+    expect(body.user.callsign).toMatch(/^GUEST-[A-Z0-9]{4}$/);
+    expect(body.user.email).toBe(''); // Internal synthetic guest email never leaked
+
+    const cookie = guestRes.headers.get('set-cookie') ?? '';
+    expect(cookie).toContain(`${SESSION_COOKIE_NAME}=`);
+    expect(cookie).toContain('HttpOnly');
+    const guestToken = cookie.split(';')[0].split('=')[1];
+
+    // Calling /api/auth/guest again with the same cookie returns the same guest without creating a duplicate
+    const reuseRes = await handleAuthRequest(
+      new Request('https://jetzone.fun/api/auth/guest', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://jetzone.fun',
+          Cookie: `${SESSION_COOKIE_NAME}=${guestToken}`,
+          'cf-connecting-ip': '2.2.2.2',
+        },
+      }),
+      world,
+      {}
+    );
+    expect(reuseRes.status).toBe(200);
+    expect(persistence.accounts.size).toBe(1);
+
+    // Per-IP guest creation rate limit: 6th fresh guest from same IP returns 429
+    for (let i = 0; i < 4; i++) {
+      const r = await handleAuthRequest(
+        new Request('https://jetzone.fun/api/auth/guest', {
+          method: 'POST',
+          headers: { Origin: 'https://jetzone.fun', 'cf-connecting-ip': '2.2.2.2' },
+        }),
+        world,
+        {}
+      );
+      expect(r.status).toBe(201);
+    }
+    const sixthGuest = await handleAuthRequest(
+      new Request('https://jetzone.fun/api/auth/guest', {
+        method: 'POST',
+        headers: { Origin: 'https://jetzone.fun', 'cf-connecting-ip': '2.2.2.2' },
+      }),
+      world,
+      {}
+    );
+    expect(sixthGuest.status).toBe(429);
+  });
+
+  it('promotes a live guest account in-place on register, preserving territories, jets, and socket without taking over existing accounts', async () => {
+    // Existing permanent user to test conflict boundary
+    world.createAccount({
+      email: 'taken@jetzone.fun',
+      callsign: 'TAKEN',
+      passwordHash: await hashPassword('ExistingPass123'),
+      authProvider: 'email',
+    });
+
+    // 1. Start as guest
+    const guestRes = await handleAuthRequest(
+      new Request('https://jetzone.fun/api/auth/guest', {
+        method: 'POST',
+        headers: { Origin: 'https://jetzone.fun', 'cf-connecting-ip': '3.3.3.3' },
+      }),
+      world,
+      {}
+    );
+    const guestBody = (await guestRes.json()) as { user: { id: string; callsign: string } };
+    const guestId = guestBody.user.id;
+    const guestToken = (guestRes.headers.get('set-cookie') ?? '').split(';')[0].split('=')[1];
+
+    // 2. Connect WS and claim a territory + jet as guest
+    let closed = false;
+    world.handleConnect(guestId, {
+      id: 'guest-sock-1',
+      send: () => {},
+      close: () => {
+        closed = true;
+      },
+    });
+    world.handleMessage(
+      guestId,
+      JSON.stringify({
+        type: 'JOIN',
+        callsign: guestBody.user.callsign,
+        territory: {
+          id: `${guestId}-t1`,
+          name: 'Guest Base',
+          centerLat: 17.97,
+          centerLng: 79.59,
+          areaKm2: 25,
+          ring: [
+            [79.57, 17.95],
+            [79.61, 17.95],
+            [79.61, 17.99],
+            [79.57, 17.99],
+            [79.57, 17.95],
+          ],
+        },
+        jets: [
+          {
+            id: `${guestId}-j1`,
+            parentTerritoryId: `${guestId}-t1`,
+            label: 'J1',
+            lat: 17.97,
+            lng: 79.59,
+            headingDeg: 0,
+            speedKmh: 0,
+            turnRateDegPerSec: 0,
+            flying: false,
+            landedTerritoryId: `${guestId}-t1`,
+            pitStopTimerSec: null,
+            hp: 100,
+            maxHp: 100,
+            boostPhase: 'ready',
+            boostTimerSec: 15,
+            waypoint: null,
+            timestampMs: Date.now(),
+          },
+        ],
+      })
+    );
+    expect(persistence.territories.has(`${guestId}-t1`)).toBe(true);
+    expect(persistence.jets.has(`${guestId}-j1`)).toBe(true);
+
+    // 3. Attempting to promote into an already-taken email must fail with 409
+    const conflictRes = await handleAuthRequest(
+      new Request('https://jetzone.fun/api/auth/register', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://jetzone.fun',
+          Cookie: `${SESSION_COOKIE_NAME}=${guestToken}`,
+          'cf-connecting-ip': '3.3.3.3',
+        },
+        body: JSON.stringify({
+          email: 'taken@jetzone.fun',
+          password: 'NewPassword123',
+          callsign: 'HIJACK',
+        }),
+      }),
+      world,
+      {}
+    );
+    expect(conflictRes.status).toBe(409);
+
+    // 4. Promote guest into a brand new email account
+    const promoteRes = await handleAuthRequest(
+      new Request('https://jetzone.fun/api/auth/register', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://jetzone.fun',
+          Cookie: `${SESSION_COOKIE_NAME}=${guestToken}`,
+          'cf-connecting-ip': '3.3.3.3',
+        },
+        body: JSON.stringify({
+          email: 'savedpilot@jetzone.fun',
+          password: 'SavedPassword123',
+          callsign: 'FALCON',
+        }),
+      }),
+      world,
+      {}
+    );
+    expect(promoteRes.status).toBe(201);
+    const promoted = (await promoteRes.json()) as {
+      user: { id: string; email: string; callsign: string; authProvider: string; isGuest: boolean };
+    };
+    // Exact same account ID, live socket stays open, territory & jet preserved with updated callsign
+    expect(promoted.user.id).toBe(guestId);
+    expect(promoted.user.isGuest).toBe(false);
+    expect(promoted.user.authProvider).toBe('email');
+    expect(promoted.user.email).toBe('savedpilot@jetzone.fun');
+    expect(promoted.user.callsign).toBe('FALCON');
+    expect(closed).toBe(false);
+    expect(persistence.territories.get(`${guestId}-t1`)?.ownerId).toBe(guestId);
+    expect(persistence.territories.get(`${guestId}-t1`)?.ownerCallsign).toBe('FALCON');
+    expect(persistence.jets.get(`${guestId}-j1`)?.ownerCallsign).toBe('FALCON');
+
+    // Old guest cookie is rotated/invalidated; new cookie works
+    expect(await authenticateRequest(`${SESSION_COOKIE_NAME}=${guestToken}`, world)).toBeNull();
+    const newToken = (promoteRes.headers.get('set-cookie') ?? '').split(';')[0].split('=')[1];
+    const verified = await authenticateRequest(`${SESSION_COOKIE_NAME}=${newToken}`, world);
+    expect(verified?.id).toBe(guestId);
+    expect(verified?.isGuest).toBe(false);
+
+    // Non-guest accounts can never be re-promoted
+    expect(
+      world.promoteGuestAccount(guestId, {
+        email: 'other@jetzone.fun',
+        callsign: 'OTHER',
+        passwordHash: null,
+        authProvider: 'email',
+      })
+    ).toBeNull();
+  });
+
+  it('prunes offline guest accounts after 30 minutes while preserving online guests and registered accounts', () => {
+    const regAcc = world.createAccount({
+      email: 'perm@jetzone.fun',
+      callsign: 'PERM',
+      passwordHash: null,
+      authProvider: 'email',
+    });
+    const offlineGuest = world.createAccount({
+      email: 'guest_offline@guest.jetzone.local',
+      callsign: 'GUEST-OFF1',
+      passwordHash: null,
+      authProvider: 'guest',
+    });
+    const onlineGuest = world.createAccount({
+      email: 'guest_online@guest.jetzone.local',
+      callsign: 'GUEST-ON1',
+      passwordHash: null,
+      authProvider: 'guest',
+    });
+
+    world.createSession('sess-offline-guest', offlineGuest.id, Date.now() + 86_400_000);
+    world.handleConnect(onlineGuest.id, { id: 'sock-on', send: () => {} });
+    world.handleConnect(offlineGuest.id, { id: 'sock-off', send: () => {} });
+    world.handleDisconnect(offlineGuest.id, 'sock-off');
+
+    // Before 30 minutes: nobody is pruned
+    const beforePrune = world.pruneExpiredGuests(Date.now() + GUEST_IDLE_TTL_MS - 5_000);
+    expect(beforePrune).toBe(0);
+    expect(persistence.accounts.has(offlineGuest.id)).toBe(true);
+
+    // After 30 minutes offline: only offlineGuest is pruned; onlineGuest and regAcc remain intact
+    const afterPrune = world.pruneExpiredGuests(Date.now() + GUEST_IDLE_TTL_MS + 5_000);
+    expect(afterPrune).toBe(1);
+    expect(persistence.accounts.has(offlineGuest.id)).toBe(false);
+    expect(persistence.sessions.has('sess-offline-guest')).toBe(false);
+    expect(persistence.accounts.has(onlineGuest.id)).toBe(true);
+    expect(persistence.accounts.has(regAcc.id)).toBe(true);
   });
 });

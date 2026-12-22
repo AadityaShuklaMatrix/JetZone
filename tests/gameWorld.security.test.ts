@@ -26,11 +26,19 @@ class MemoryPersistence implements WorldPersistence {
   public saveAccount(a: UserAccount): void {
     this.accounts.set(a.id, { ...a });
   }
+  public deleteAccount(id: string): void {
+    this.accounts.delete(id);
+  }
   public saveSession(s: UserSession): void {
     this.sessions.set(s.tokenHash, { ...s });
   }
   public deleteSession(tokenHash: string): void {
     this.sessions.delete(tokenHash);
+  }
+  public deleteSessionsForUser(userId: string): void {
+    for (const [k, s] of this.sessions) {
+      if (s.userId === userId) this.sessions.delete(k);
+    }
   }
   public saveTerritory(t: NetTerritory): void {
     this.territories.set(t.id, { ...t });
@@ -293,7 +301,7 @@ describe('GameWorldCore — exhaustive security, anti-cheat, combat, and offline
       );
 
       const stored = persistence.jets.get('alpha-j1')!;
-      expect(stored.speedKmh).toBeLessThanOrEqual(4200);
+      expect(stored.speedKmh).toBeLessThanOrEqual(6200);
       expect(stored.turnRateDegPerSec).toBeLessThanOrEqual(150);
       expect(stored.hp).toBe(100);
       expect(stored.maxHp).toBe(100);
@@ -481,7 +489,7 @@ describe('GameWorldCore — exhaustive security, anti-cheat, combat, and offline
       if (shotMsg && shotMsg.type === 'SHOT_FIRED') {
         expect(shotMsg.shot.lat).toBeCloseTo(37.77, 1);
         expect(shotMsg.shot.lng).toBeCloseTo(-122.42, 1);
-        expect(shotMsg.shot.speedKmh).toBeLessThanOrEqual(6600);
+        expect(shotMsg.shot.speedKmh).toBeLessThanOrEqual(8600);
       }
 
       // Step simulation: Charlie in Tokyo must take 0 damage

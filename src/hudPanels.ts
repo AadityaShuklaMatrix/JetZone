@@ -1,4 +1,5 @@
 import {
+  BOOST_BONUS_KMH,
   BOOST_DURATION_SEC,
   JetState,
   MAX_CRUISE_SPEED_KMH,
@@ -28,6 +29,7 @@ export interface HudCallbacks {
   onRecenter: () => void;
   onToggleOrientation: () => void;
   onSignOut: () => void;
+  onGuestSave?: () => void;
   onAddWingman: () => void;
   onTakeOff: () => void;
   onLand: () => void;
@@ -171,6 +173,7 @@ export class HudPanelsController {
   private readonly orientationLabel: HTMLElement;
   private readonly compassArrow: HTMLElement;
   private readonly btnAddWingman: HTMLButtonElement;
+  private readonly btnGuestSave: HTMLButtonElement;
   private readonly btnSignOut: HTMLButtonElement;
   private readonly btnZoomIn: HTMLElement;
   private readonly btnZoomOut: HTMLElement;
@@ -254,6 +257,7 @@ export class HudPanelsController {
     this.orientationLabel = document.getElementById('orientation-label')!;
     this.compassArrow = document.getElementById('compass-arrow')!;
     this.btnAddWingman = document.getElementById('btn-add-wingman') as HTMLButtonElement;
+    this.btnGuestSave = document.getElementById('btn-guest-save') as HTMLButtonElement;
     this.btnSignOut = document.getElementById('btn-sign-out') as HTMLButtonElement;
     this.btnZoomIn = document.getElementById('btn-zoom-in')!;
     this.btnZoomOut = document.getElementById('btn-zoom-out')!;
@@ -383,6 +387,11 @@ export class HudPanelsController {
       (this.btnZoomOut as HTMLButtonElement).blur();
     });
 
+    this.btnGuestSave.addEventListener('click', () => {
+      this.btnGuestSave.blur();
+      this.callbacks.onGuestSave?.();
+    });
+
     this.btnSignOut.addEventListener('click', () => {
       this.btnSignOut.blur();
       this.cmdSettingsPopover.classList.add('hidden');
@@ -494,6 +503,10 @@ export class HudPanelsController {
 
   setSignOutVisible(visible: boolean): void {
     this.btnSignOut.classList.toggle('hidden', !visible);
+  }
+
+  setGuestSaveVisible(visible: boolean): void {
+    this.btnGuestSave.classList.toggle('hidden', !visible);
   }
 
   setSignedOutReadout(): void {
@@ -784,7 +797,7 @@ export class HudPanelsController {
     if (!main.jet.flying) return;
     if (main.jet.boostPhase === 'boosting') {
       this.boostTitle.textContent = 'BOOSTING';
-      this.boostSub.textContent = `${main.jet.boostFuelSec.toFixed(1)}s • +1K`;
+      this.boostSub.textContent = `${main.jet.boostFuelSec.toFixed(1)}s • +3K`;
       this.btnBoost.className = 'dock-hex-btn dock-boost boosting';
       this.btnBoost.disabled = false;
     } else if (main.jet.boostPhase === 'cooldown') {
@@ -796,7 +809,7 @@ export class HudPanelsController {
       const fuelSec = main.jet.boostFuelSec;
       this.boostTitle.textContent = 'BOOST (SPACE)';
       this.boostSub.textContent =
-        fuelSec < BOOST_DURATION_SEC - 0.1 ? `${fuelSec.toFixed(1)}s • +1K` : '15.0s • +1K';
+        fuelSec < BOOST_DURATION_SEC - 0.1 ? `${fuelSec.toFixed(1)}s • +3K` : '15.0s • +3K';
       this.btnBoost.className = 'dock-hex-btn dock-boost ready';
       this.btnBoost.disabled = false;
     }
@@ -838,7 +851,7 @@ export class HudPanelsController {
       this.eventCard.classList.remove('hidden');
       this.eventCard.classList.add('warn');
       this.eventTitle.textContent = 'AFTERBURNER ACTIVE';
-      this.eventSub.textContent = `+1,000 km/h (${Math.round(jet.speedKmh).toLocaleString()} km/h)`;
+      this.eventSub.textContent = `+${BOOST_BONUS_KMH.toLocaleString('en-US')} km/h (${Math.round(jet.speedKmh).toLocaleString()} km/h)`;
       this.eventTimer.textContent = `${jet.boostFuelSec.toFixed(1)}s`;
       const pct = Math.max(0, Math.min(100, (jet.boostFuelSec / BOOST_DURATION_SEC) * 100));
       this.eventProgressFill.style.width = `${pct.toFixed(1)}%`;

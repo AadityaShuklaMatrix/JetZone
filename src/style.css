@@ -1953,6 +1953,112 @@ textarea {
   max-width: 410px;
 }
 
+.auth-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.auth-close-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.85);
+  color: #cbd5e1;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.auth-close-btn:hover {
+  background: rgba(51, 65, 85, 0.95);
+  border-color: rgba(125, 211, 252, 0.55);
+  color: #ffffff;
+}
+
+.guest-entry-wrap {
+  margin-bottom: 10px;
+}
+
+.guest-play-btn {
+  width: 100%;
+  padding: 12px 14px;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #022c22;
+  background: linear-gradient(135deg, #34d399, #10b981);
+  border: 1px solid rgba(167, 243, 208, 0.65);
+  border-radius: 10px;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(16, 185, 129, 0.28);
+  transition: transform 0.08s ease, filter 0.15s ease;
+}
+
+.guest-play-btn:hover {
+  filter: brightness(1.06);
+}
+
+.guest-play-btn:active {
+  transform: scale(0.98);
+}
+
+.guest-play-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.guest-entry-hint {
+  margin-top: 6px;
+  font-size: 11px;
+  color: #94a3b8;
+  text-align: center;
+}
+
+.cmd-guest-save-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(217, 119, 6, 0.28), rgba(245, 158, 11, 0.22));
+  border: 1px solid rgba(251, 191, 36, 0.65);
+  color: #fef3c7;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.22);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
+}
+
+.cmd-guest-save-btn:hover {
+  background: linear-gradient(135deg, rgba(217, 119, 6, 0.45), rgba(245, 158, 11, 0.36));
+  border-color: rgba(253, 224, 71, 0.9);
+  color: #ffffff;
+}
+
+.cmd-guest-save-btn:active {
+  transform: scale(0.97);
+}
+
+.cmd-guest-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fbbf24;
+  box-shadow: 0 0 6px rgba(251, 191, 36, 0.9);
+  flex-shrink: 0;
+}
+
 .auth-tabs {
   display: grid;
   grid-template-columns: 1fr 1fr;

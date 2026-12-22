@@ -13,6 +13,11 @@ export interface AuthModalCallbacks {
  */
 export class AuthModalController {
   private readonly modal: HTMLElement;
+  private readonly titleEl: HTMLElement;
+  private readonly descEl: HTMLElement;
+  private readonly closeBtn: HTMLButtonElement;
+  private readonly guestWrap: HTMLElement;
+  private readonly guestBtn: HTMLButtonElement;
   private readonly tabSignin: HTMLButtonElement;
   private readonly tabRegister: HTMLButtonElement;
   private readonly form: HTMLFormElement;
@@ -26,6 +31,7 @@ export class AuthModalController {
   private readonly googleHintEl: HTMLElement;
 
   private mode: 'signin' | 'register' = 'signin';
+  private upgradeMode = false;
   private googleAuthEnabled = false;
   private readonly callbacks: AuthModalCallbacks;
 
@@ -33,6 +39,11 @@ export class AuthModalController {
     this.callbacks = callbacks;
 
     this.modal = document.getElementById('auth-modal')!;
+    this.titleEl = document.getElementById('auth-modal-title')!;
+    this.descEl = document.getElementById('auth-modal-desc')!;
+    this.closeBtn = document.getElementById('btn-auth-close') as HTMLButtonElement;
+    this.guestWrap = document.getElementById('guest-entry-wrap')!;
+    this.guestBtn = document.getElementById('btn-guest-play') as HTMLButtonElement;
     this.tabSignin = document.getElementById('tab-signin') as HTMLButtonElement;
     this.tabRegister = document.getElementById('tab-register') as HTMLButtonElement;
     this.form = document.getElementById('auth-form') as HTMLFormElement;
@@ -51,6 +62,37 @@ export class AuthModalController {
   private bindEvents(): void {
     this.tabSignin.addEventListener('click', () => this.setMode('signin'));
     this.tabRegister.addEventListener('click', () => this.setMode('register'));
+
+    this.closeBtn.addEventListener('click', () => {
+      if (this.upgradeMode) {
+        this.hide();
+      }
+    });
+
+    this.guestBtn.addEventListener('click', async () => {
+      this.setError(null);
+      this.guestBtn.disabled = true;
+      this.submitBtn.disabled = true;
+      try {
+        const res = await fetch('/api/auth/guest', {
+          method: 'POST',
+          credentials: 'same-origin',
+        });
+        const data = (await res.json()) as Partial<AuthMeResponse> & { error?: string };
+        if (!res.ok || !data.user) {
+          this.setError(data.error || 'Could not start guest flight. Please try again.');
+          return;
+        }
+        this.hide();
+        this.setError(null);
+        this.callbacks.onAuthenticated(data.user);
+      } catch {
+        this.setError('Unable to reach server. Please check your connection.');
+      } finally {
+        this.guestBtn.disabled = false;
+        this.submitBtn.disabled = false;
+      }
+    });
 
     this.form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -110,7 +152,13 @@ export class AuthModalController {
     this.callsignWrap.classList.toggle('hidden', mode === 'signin');
     this.passwordInput.autocomplete = mode === 'signin' ? 'current-password' : 'new-password';
     this.submitBtn.textContent =
-      mode === 'signin' ? 'Sign In & Enter Cockpit' : 'Create Account & Play';
+      mode === 'signin'
+        ? this.upgradeMode
+          ? 'Sign In to Existing Account'
+          : 'Sign In & Enter Cockpit'
+        : this.upgradeMode
+          ? 'Save Progress & Link Account'
+          : 'Create Account & Play';
     this.setError(null);
   }
 
@@ -125,10 +173,29 @@ export class AuthModalController {
   }
 
   show(): void {
+    this.upgradeMode = false;
+    this.titleEl.textContent = 'JETZONE PILOT ACCESS';
+    this.descEl.textContent =
+      'Fly right away as a guest, or sign in to save your territories and fleet across sessions.';
+    this.closeBtn.classList.add('hidden');
+    this.guestWrap.classList.remove('hidden');
+    this.setMode(this.mode);
+    this.modal.classList.remove('hidden');
+  }
+
+  showUpgrade(): void {
+    this.upgradeMode = true;
+    this.titleEl.textContent = 'SAVE YOUR PROGRESS';
+    this.descEl.textContent =
+      'Create an account or continue with Google to permanently save your current base, jets, and fleet without leaving flight.';
+    this.closeBtn.classList.remove('hidden');
+    this.guestWrap.classList.add('hidden');
+    this.setMode('register');
     this.modal.classList.remove('hidden');
   }
 
   hide(): void {
+    this.upgradeMode = false;
     this.modal.classList.add('hidden');
   }
 
