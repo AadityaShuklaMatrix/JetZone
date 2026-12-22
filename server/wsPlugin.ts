@@ -182,9 +182,25 @@ export function globeJetWsPlugin(): Plugin {
       // Resume any pending returning jets or repairs from previous dev run
       syncSimTimer();
 
-      // Mount /api/auth/* routes on Vite's HTTP middleware
+      // Mount /api/net-info and /api/auth/* routes on Vite's HTTP middleware
       server.middlewares.use(async (req, res, next) => {
         const rawUrl = req.url ?? '';
+        if (rawUrl === '/api/net-info' && (req.method === 'GET' || !req.method)) {
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json');
+          res.setHeader('Cache-Control', 'no-store');
+          res.end(
+            JSON.stringify({
+              edgeColo: 'LOCAL',
+              doColo: 'LOCAL',
+              workerToDoMs: 0,
+              doName: 'local-dev',
+              locationHint: 'local',
+              onlineCount: world.getOnlineCount(),
+            })
+          );
+          return;
+        }
         if (!rawUrl.startsWith('/api/auth')) {
           next();
           return;
@@ -260,7 +276,12 @@ export function globeJetWsPlugin(): Plugin {
           },
         };
 
-        world.handleConnect(userId, adapter);
+        world.handleConnect(userId, adapter, {
+          edgeColo: 'LOCAL',
+          doColo: 'LOCAL',
+          doName: 'local-dev',
+          locationHint: 'local',
+        });
         syncSimTimer();
 
         ws.on('message', (raw) => {

@@ -114,6 +114,8 @@ const remoteBullets: Bullet[] = [];
 const hitEffects: HitEffect[] = [];
 
 let originRegion: { lat: number; lng: number; name: string } | null = null;
+let lastRequestedSpawn: { lat: number; lng: number; label: string } | null = null;
+let spawnRetryCount = 0;
 let respawnCountdownSec = 0;
 let respawningInProgress = false;
 let currentUser: AuthUser | null = null;
@@ -489,6 +491,19 @@ const mp = new MultiplayerClient({
     sessionReplacedOverlay.classList.add('hidden');
     serverOnlineCount = msg.onlineCount;
     hud.setPilotCallsign(msg.callsign);
+    if (msg.serverInfo) {
+      const { edgeColo, doColo, doName, locationHint } = msg.serverInfo;
+      const routeLabel =
+        edgeColo && doColo && edgeColo !== doColo && doColo !== 'UNKNOWN'
+          ? `${edgeColo}→${doColo}`
+          : doColo && doColo !== 'UNKNOWN'
+            ? doColo
+            : edgeColo || 'EDGE';
+      hud.setServerLabel(
+        routeLabel,
+        `Edge: ${edgeColo} · World DO: ${doColo} (${doName}, hint: ${locationHint})`
+      );
+    }
     remoteTerritories.clear();
     remoteJets.clear();
     for (const t of msg.territories) {
@@ -558,6 +573,41 @@ const mp = new MultiplayerClient({
 
     refreshTerritoryLayers();
     syncOnlineBadge();
+  },
+  onJoinRejected: (msg) => {
+    if (msg.conflictingTerritory) {
+      remoteTerritories.set(msg.conflictingTerritory.id, msg.conflictingTerritory);
+    }
+    ownedTerritories.delete(msg.territoryId);
+    for (let i = ownedJets.length - 1; i >= 0; i--) {
+      if (ownedJets[i].parentTerritoryId === msg.territoryId) {
+        ownedJets.splice(i, 1);
+      }
+    }
+    if (!ownedJets.some((j) => j.id === mainJetId)) {
+      mainJetId = ownedJets[0]?.id ?? null;
+    }
+    refreshTerritoryLayers();
+    syncFlightControlsUI();
+    syncLeaderboardNow();
+
+    if (lastRequestedSpawn && spawnRetryCount < 3) {
+      spawnRetryCount += 1;
+      hud.showToast('That zone was just claimed — moving to the nearest open spot…');
+      void establishHomeBase(
+        lastRequestedSpawn.lat,
+        lastRequestedSpawn.lng,
+        lastRequestedSpawn.label,
+        spawnRetryCount
+      );
+      return;
+    }
+
+    spawnRetryCount = 0;
+    spawnModal.classList.remove('hidden');
+    btnUseGps.disabled = false;
+    gpsStatus.textContent = 'That zone was just claimed by another pilot. Pick another spot!';
+    hud.showToast('Zone already claimed — pick another spot!');
   },
   onPlayerJoined: (msg) => {
     serverOnlineCount = msg.onlineCount;
@@ -885,16 +935,36 @@ function createOwnedJetAt(
   return local;
 }
 
-async function establishHomeBase(lat: number, lng: number, label: string): Promise<void> {
+async function establishHomeBase(
+  lat: number,
+  lng: number,
+  label: string,
+  retryAttempt = 0
+): Promise<void> {
+  if (retryAttempt === 0) {
+    lastRequestedSpawn = { lat, lng, label };
+    spawnRetryCount = 0;
+  }
   originRegion = { lat, lng, name: label };
-  gpsStatus.textContent = 'Mapping natural borders from roads & rivers…';
+  gpsStatus.textContent =
+    retryAttempt > 0
+      ? 'Relocating to nearest open airspace…'
+      : 'Mapping natural borders from roads & rivers…';
   btnUseGps.disabled = true;
 
-  const baseCoords = pickNonOverlappingBaseCoords(lat, lng);
+  let baseCoords = pickNonOverlappingBaseCoords(lat, lng);
 
   mapController.setFollowing(false);
   mapController.jumpToLocation(baseCoords.lng, baseCoords.lat, 11.8, 0);
   await mapController.waitUntilIdle(1800);
+
+  // Re-check after tile idle in case another player claimed this spot while we waited
+  const refreshedCoords = pickNonOverlappingBaseCoords(baseCoords.lat, baseCoords.lng);
+  if (approxDistanceKm(baseCoords.lat, baseCoords.lng, refreshedCoords.lat, refreshedCoords.lng) > 0.2) {
+    baseCoords = refreshedCoords;
+    mapController.jumpToLocation(baseCoords.lng, baseCoords.lat, 11.8, 0);
+    await mapController.waitUntilIdle(1200);
+  }
 
   const region = buildMapSnappedTerritory(
     mapController.getMapInstance(),

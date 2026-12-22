@@ -172,8 +172,8 @@ describe('GameWorldCore — exhaustive security, anti-cheat, combat, and offline
       JSON.stringify({
         type: 'JOIN',
         callsign: 'BRAVO',
-        territory: makeValidTerritory('terr-bravo', 37.78, -122.42, 'Oakland'),
-        jets: [makeJetPayload('bravo-j1', 'terr-bravo', 37.78, -122.42)],
+        territory: makeValidTerritory('terr-bravo', 37.83, -122.42, 'Oakland'),
+        jets: [makeJetPayload('bravo-j1', 'terr-bravo', 37.83, -122.42)],
       })
     );
     alphaClient.messages.length = 0;
@@ -584,12 +584,12 @@ describe('GameWorldCore — exhaustive security, anti-cheat, combat, and offline
     });
 
     it('never damages parked jets even when bullets pass directly through them', () => {
-      // Alpha airborne, Bravo remains parked at 37.78
+      // Alpha airborne 1.1 km South of parked Bravo at 37.83, firing due North
       world.handleMessage(
         alpha.id,
         JSON.stringify({
           type: 'JET_UPDATE',
-          jet: makeJetPayload('alpha-j1', 'terr-alpha', 37.77, -122.42, {
+          jet: makeJetPayload('alpha-j1', 'terr-alpha', 37.82, -122.42, {
             flying: true,
             headingDeg: 0,
             speedKmh: 1000,
@@ -600,7 +600,7 @@ describe('GameWorldCore — exhaustive security, anti-cheat, combat, and offline
         alpha.id,
         JSON.stringify({
           type: 'SHOT_FIRED',
-          shot: { jetId: 'alpha-j1', lat: 37.77, lng: -122.42, headingDeg: 0, speedKmh: 4500, timestampMs: Date.now() },
+          shot: { jetId: 'alpha-j1', lat: 37.82, lng: -122.42, headingDeg: 0, speedKmh: 4500, timestampMs: Date.now() },
         })
       );
       for (let t = 0; t < 60; t++) {
@@ -991,6 +991,168 @@ describe('GameWorldCore — exhaustive security, anti-cheat, combat, and offline
 
       world.handleMessage(alpha.id, JSON.stringify({ type: 'CHAT', text: 'Roger that' }));
       expect(bravoClient.messages.filter((m) => m.type === 'CHAT_MESSAGE')).toHaveLength(2);
+    });
+  });
+
+  describe('CRITICAL #6: Authoritative O(1) territory overlap race-condition guard & serverInfo telemetry', () => {
+    it('atomically rejects the second player when two guests send identical JOIN coordinates back-to-back', () => {
+      const guestA = world.createAccount({
+        email: 'guest-a@guest.jetzone.local',
+        callsign: 'GUEST-A',
+        passwordHash: null,
+        authProvider: 'guest',
+      });
+      const guestB = world.createAccount({
+        email: 'guest-b@guest.jetzone.local',
+        callsign: 'GUEST-B',
+        passwordHash: null,
+        authProvider: 'guest',
+      });
+      const clientA = makeMockClient('sock-guest-a');
+      const clientB = makeMockClient('sock-guest-b');
+      world.handleConnect(guestA.id, clientA.socket);
+      world.handleConnect(guestB.id, clientB.socket);
+      clientA.messages.length = 0;
+      clientB.messages.length = 0;
+
+      // Both tabs race to claim the exact same Hanamkonda coordinates in the same tick
+      world.handleMessage(
+        guestA.id,
+        JSON.stringify({
+          type: 'JOIN',
+          callsign: 'GUEST-A',
+          territory: makeValidTerritory('terr-race-a', 18.0, 79.555, 'Hanamkonda'),
+          jets: [makeJetPayload('race-a-j1', 'terr-race-a', 18.0, 79.555)],
+        })
+      );
+      world.handleMessage(
+        guestB.id,
+        JSON.stringify({
+          type: 'JOIN',
+          callsign: 'GUEST-B',
+          territory: makeValidTerritory('terr-race-b', 18.0, 79.555, 'Hanamkonda'),
+          jets: [makeJetPayload('race-b-j1', 'terr-race-b', 18.0, 79.555)],
+        })
+      );
+
+      // Guest A wins atomically
+      expect(persistence.territories.has('terr-race-a')).toBe(true);
+      expect(persistence.jets.has('race-a-j1')).toBe(true);
+      expect(clientB.messages.some((m) => m.type === 'PLAYER_JOINED' && m.playerId === guestA.id)).toBe(true);
+
+      // Guest B is rejected cleanly with conflictingTerritory and zero persisted entities
+      expect(persistence.territories.has('terr-race-b')).toBe(false);
+      expect(persistence.jets.has('race-b-j1')).toBe(false);
+      expect(clientA.messages.some((m) => m.type === 'PLAYER_JOINED' && m.playerId === guestB.id)).toBe(false);
+
+      const rejected = clientB.messages.find((m) => m.type === 'JOIN_REJECTED');
+      expect(rejected).toBeDefined();
+      if (rejected && rejected.type === 'JOIN_REJECTED') {
+        expect(rejected.reason).toBe('overlap');
+        expect(rejected.territoryId).toBe('terr-race-b');
+        expect(rejected.conflictingTerritory?.id).toBe('terr-race-a');
+        expect(rejected.conflictingTerritory?.ownerId).toBe(guestA.id);
+      }
+
+      // Guest B retrying 3 km away (< 6.0 km min separation) is still rejected
+      clientB.messages.length = 0;
+      world.handleMessage(
+        guestB.id,
+        JSON.stringify({
+          type: 'JOIN',
+          callsign: 'GUEST-B',
+          territory: makeValidTerritory('terr-race-b-close', 18.027, 79.555, 'Too Close'),
+          jets: [makeJetPayload('race-b-j2', 'terr-race-b-close', 18.027, 79.555)],
+        })
+      );
+      expect(persistence.territories.has('terr-race-b-close')).toBe(false);
+      expect(clientB.messages.some((m) => m.type === 'JOIN_REJECTED')).toBe(true);
+
+      // Guest B retrying 6.7 km away (>= 6.0 km) succeeds
+      clientB.messages.length = 0;
+      world.handleMessage(
+        guestB.id,
+        JSON.stringify({
+          type: 'JOIN',
+          callsign: 'GUEST-B',
+          territory: makeValidTerritory('terr-race-b-clear', 18.06, 79.555, 'Kazipet North'),
+          jets: [makeJetPayload('race-b-j3', 'terr-race-b-clear', 18.06, 79.555)],
+        })
+      );
+      expect(persistence.territories.has('terr-race-b-clear')).toBe(true);
+      expect(persistence.jets.has('race-b-j3')).toBe(true);
+      expect(clientB.messages.some((m) => m.type === 'JOIN_REJECTED')).toBe(false);
+      expect(clientA.messages.some((m) => m.type === 'PLAYER_JOINED' && m.playerId === guestB.id)).toBe(true);
+    });
+
+    it('unindexes despawned territories after 60s grace period so the location can be claimed again', () => {
+      const guestA = world.createAccount({
+        email: 'guest-despawn-a@guest.jetzone.local',
+        callsign: 'DESPAWN-A',
+        passwordHash: null,
+        authProvider: 'guest',
+      });
+      const guestC = world.createAccount({
+        email: 'guest-despawn-c@guest.jetzone.local',
+        callsign: 'DESPAWN-C',
+        passwordHash: null,
+        authProvider: 'guest',
+      });
+      const clientA = makeMockClient('sock-despawn-a');
+      const clientC = makeMockClient('sock-despawn-c');
+      world.handleConnect(guestA.id, clientA.socket);
+      world.handleConnect(guestC.id, clientC.socket);
+
+      world.handleMessage(
+        guestA.id,
+        JSON.stringify({
+          type: 'JOIN',
+          callsign: 'DESPAWN-A',
+          territory: makeValidTerritory('terr-despawn-a', 17.385, 78.486, 'Hyderabad'),
+          jets: [makeJetPayload('despawn-a-j1', 'terr-despawn-a', 17.385, 78.486)],
+        })
+      );
+      expect(persistence.territories.has('terr-despawn-a')).toBe(true);
+
+      // Disconnect Guest A and advance past 60s grace period -> territory is removed & unindexed
+      world.handleDisconnect(guestA.id, clientA.socket.id);
+      vi.advanceTimersByTime(DISCONNECT_GRACE_MS + 1500);
+      world.step(Date.now());
+      expect(persistence.territories.has('terr-despawn-a')).toBe(false);
+
+      // Guest C can now claim the exact same coordinates
+      clientC.messages.length = 0;
+      world.handleMessage(
+        guestC.id,
+        JSON.stringify({
+          type: 'JOIN',
+          callsign: 'DESPAWN-C',
+          territory: makeValidTerritory('terr-despawn-c', 17.385, 78.486, 'Hyderabad'),
+          jets: [makeJetPayload('despawn-c-j1', 'terr-despawn-c', 17.385, 78.486)],
+        })
+      );
+      expect(persistence.territories.has('terr-despawn-c')).toBe(true);
+      expect(clientC.messages.some((m) => m.type === 'JOIN_REJECTED')).toBe(false);
+    });
+
+    it('delivers real edgeColo / doColo serverInfo in WELCOME when provided by the Worker', () => {
+      const probe = makeMockClient('sock-alpha-telemetry');
+      world.handleConnect(alpha.id, probe.socket, {
+        edgeColo: 'HYD',
+        doColo: 'SIN',
+        doName: 'world-apac-se-v1',
+        locationHint: 'apac-se',
+      });
+      const welcome = probe.messages.find((m) => m.type === 'WELCOME');
+      expect(welcome).toBeDefined();
+      if (welcome && welcome.type === 'WELCOME') {
+        expect(welcome.serverInfo).toEqual({
+          edgeColo: 'HYD',
+          doColo: 'SIN',
+          doName: 'world-apac-se-v1',
+          locationHint: 'apac-se',
+        });
+      }
     });
   });
 });

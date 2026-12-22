@@ -6,6 +6,7 @@ import type {
   NetShotEvent,
   NetTerritory,
   NetTerritoryCapturedEvent,
+  ServerInfo,
   ServerMessage,
 } from '../src/netProtocol';
 
@@ -95,6 +96,8 @@ export const DISCONNECT_GRACE_MS = 60_000; // 60s offline grace period before re
 const DISCONNECT_CLEANUP_INTERVAL_MS = 1000;
 export const GUEST_IDLE_TTL_MS = 30 * 60 * 1000; // 30 minutes offline before guest cleanup
 const GUEST_PRUNE_INTERVAL_MS = 60_000;
+export const TERRITORY_MIN_SEPARATION_KM = 6.0;
+const TERRITORY_GRID_CELL_DEG = 0.1; // ~11.1 km latitude cell for O(1) spatial overlap checks
 
 interface ServerJetAmmo {
   ammo: number;
@@ -246,6 +249,8 @@ export class GameWorldCore {
   private readonly accountsByGoogleSub = new Map<string, UserAccount>();
   private readonly sessions = new Map<string, UserSession>();
   private readonly territories = new Map<string, NetTerritory>();
+  private readonly territoryGrid = new Map<string, Set<string>>();
+  private readonly territoryCellKey = new Map<string, string>();
   private readonly jets = new Map<string, NetJetState>();
   private readonly connected = new Map<string, ClientSocket>();
   private readonly socketRateLimits = new Map<string, SocketRateLimitState>();
@@ -289,6 +294,7 @@ export class GameWorldCore {
     }
     for (const terr of snap.territories) {
       this.territories.set(terr.id, terr);
+      this.indexTerritory(terr);
       this.pendingDisconnectCleanupMs.set(terr.ownerId, now + DISCONNECT_GRACE_MS);
     }
     for (const jet of snap.jets) {
@@ -297,6 +303,74 @@ export class GameWorldCore {
       this.pendingDisconnectCleanupMs.set(jet.ownerId, now + DISCONNECT_GRACE_MS);
     }
     this.pruneExpiredGuests(now);
+  }
+
+  // ---- O(1) Territory Spatial Index ----
+
+  private getTerritoryCellCoords(lat: number, lng: number): { latCell: number; lngCell: number } {
+    return {
+      latCell: Math.floor(lat / TERRITORY_GRID_CELL_DEG),
+      lngCell: Math.floor(lng / TERRITORY_GRID_CELL_DEG),
+    };
+  }
+
+  private indexTerritory(terr: NetTerritory): void {
+    this.unindexTerritory(terr.id);
+    const { latCell, lngCell } = this.getTerritoryCellCoords(terr.centerLat, terr.centerLng);
+    const key = `${latCell},${lngCell}`;
+    let bucket = this.territoryGrid.get(key);
+    if (!bucket) {
+      bucket = new Set<string>();
+      this.territoryGrid.set(key, bucket);
+    }
+    bucket.add(terr.id);
+    this.territoryCellKey.set(terr.id, key);
+  }
+
+  private unindexTerritory(terrId: string): void {
+    const key = this.territoryCellKey.get(terrId);
+    if (!key) return;
+    this.territoryCellKey.delete(terrId);
+    const bucket = this.territoryGrid.get(key);
+    if (!bucket) return;
+    bucket.delete(terrId);
+    if (bucket.size === 0) {
+      this.territoryGrid.delete(key);
+    }
+  }
+
+  private findOverlappingTerritory(
+    centerLat: number,
+    centerLng: number,
+    excludeOwnerId: string
+  ): NetTerritory | null {
+    const { latCell, lngCell } = this.getTerritoryCellCoords(centerLat, centerLng);
+    const cosLat = Math.max(0.15, Math.cos((centerLat * Math.PI) / 180));
+    const latStepKm = TERRITORY_GRID_CELL_DEG * 111.32;
+    const lngStepKm = latStepKm * cosLat;
+    const dLat = Math.max(1, Math.ceil(TERRITORY_MIN_SEPARATION_KM / latStepKm));
+    const dLng = Math.min(8, Math.max(1, Math.ceil(TERRITORY_MIN_SEPARATION_KM / lngStepKm)));
+    const totalLngCells = Math.round(360 / TERRITORY_GRID_CELL_DEG);
+
+    for (let dy = -dLat; dy <= dLat; dy++) {
+      for (let dx = -dLng; dx <= dLng; dx++) {
+        // Wrap longitude cell across the ±180° antimeridian
+        let wrappedLngCell = lngCell + dx;
+        if (wrappedLngCell >= totalLngCells / 2) wrappedLngCell -= totalLngCells;
+        if (wrappedLngCell < -totalLngCells / 2) wrappedLngCell += totalLngCells;
+
+        const bucket = this.territoryGrid.get(`${latCell + dy},${wrappedLngCell}`);
+        if (!bucket) continue;
+        for (const terrId of bucket) {
+          const terr = this.territories.get(terrId);
+          if (!terr || terr.ownerId === excludeOwnerId) continue;
+          if (approxDistanceKm(centerLat, centerLng, terr.centerLat, terr.centerLng) < TERRITORY_MIN_SEPARATION_KM) {
+            return terr;
+          }
+        }
+      }
+    }
+    return null;
   }
 
   // ---- Account & Session Management ----
@@ -444,6 +518,7 @@ export class GameWorldCore {
       for (const [terrId, terr] of this.territories) {
         if (terr.ownerId === userId) {
           this.territories.delete(terrId);
+          this.unindexTerritory(terrId);
           this.persistence.deleteTerritory(terrId);
         }
       }
@@ -569,7 +644,7 @@ export class GameWorldCore {
     }
   }
 
-  public handleConnect(userId: string, socket: ClientSocket): void {
+  public handleConnect(userId: string, socket: ClientSocket, serverInfo?: ServerInfo): void {
     const account = this.accounts.get(userId);
     if (!account) {
       socket.close?.(4001, 'Unauthorized');
@@ -622,6 +697,7 @@ export class GameWorldCore {
       email: account.email,
       serverTimeMs: Date.now(),
       onlineCount: this.connected.size,
+      ...(serverInfo ? { serverInfo } : {}),
       ownTerritories,
       ownJets,
       territories: otherTerritories,
@@ -847,9 +923,41 @@ export class GameWorldCore {
 
       const existingTerr = this.territories.get(msg.territory.id);
       // Never allow overwriting another player's territory
-      if (existingTerr && existingTerr.ownerId !== account.id) return;
+      if (existingTerr && existingTerr.ownerId !== account.id) {
+        const sock = this.connected.get(userId);
+        if (sock) {
+          this.sendTo(sock, {
+            type: 'JOIN_REJECTED',
+            reason: 'overlap',
+            territoryId: msg.territory.id,
+            conflictingTerritory: existingTerr,
+          });
+        }
+        return;
+      }
       // Only allow claiming a new starter territory when the player currently owns 0 territories
       if (!existingTerr && this.countOwnedTerritories(account.id) > 0) return;
+
+      // Authoritative O(1) spatial overlap check: prevents two simultaneous JOINs from claiming the same zone
+      if (!existingTerr) {
+        const conflict = this.findOverlappingTerritory(
+          msg.territory.centerLat,
+          msg.territory.centerLng,
+          account.id
+        );
+        if (conflict) {
+          const sock = this.connected.get(userId);
+          if (sock) {
+            this.sendTo(sock, {
+              type: 'JOIN_REJECTED',
+              reason: 'overlap',
+              territoryId: msg.territory.id,
+              conflictingTerritory: conflict,
+            });
+          }
+          return;
+        }
+      }
 
       const nextCallsign = sanitizeJetCallsign(msg.callsign, account.callsign);
       if (nextCallsign !== account.callsign) {
@@ -866,6 +974,7 @@ export class GameWorldCore {
             ownerCallsign: account.callsign,
           };
       this.territories.set(terr.id, terr);
+      this.indexTerritory(terr);
       this.persistence.saveTerritory(terr);
 
       const joinedJets: NetJetState[] = [];
@@ -1151,6 +1260,7 @@ export class GameWorldCore {
       for (const [terrId, terr] of this.territories) {
         if (terr.ownerId === userId) {
           this.territories.delete(terrId);
+          this.unindexTerritory(terrId);
           this.persistence.deleteTerritory(terrId);
           removedAny = true;
         }

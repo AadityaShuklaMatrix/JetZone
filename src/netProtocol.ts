@@ -124,6 +124,13 @@ export type ClientMessage =
       text: string;
     };
 
+export interface ServerInfo {
+  edgeColo: string;
+  doColo: string;
+  doName: string;
+  locationHint: string;
+}
+
 export type ServerMessage =
   | {
       type: 'WELCOME';
@@ -132,10 +139,17 @@ export type ServerMessage =
       email: string;
       serverTimeMs: number;
       onlineCount: number;
+      serverInfo?: ServerInfo;
       ownTerritories: NetTerritory[];
       ownJets: NetJetState[];
       territories: NetTerritory[];
       jets: NetJetState[];
+    }
+  | {
+      type: 'JOIN_REJECTED';
+      reason: 'overlap' | 'invalid';
+      territoryId: string;
+      conflictingTerritory?: NetTerritory;
     }
   | {
       type: 'PLAYER_JOINED';

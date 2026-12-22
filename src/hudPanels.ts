@@ -290,13 +290,20 @@ export class HudPanelsController {
 
     const host = window.location.hostname;
     this.footerServer.textContent =
-      host === 'localhost' || host === '127.0.0.1' ? 'LOCAL' : 'EDGE-1';
+      host === 'localhost' || host === '127.0.0.1' ? 'LOCAL' : 'CONNECTING…';
 
     this.initCompassTape();
     this.updateCompassTape(0);
     this.updateCommandClock();
     window.setInterval(() => this.updateCommandClock(), 10_000);
     this.bindEvents();
+  }
+
+  setServerLabel(label: string, tooltip?: string): void {
+    this.footerServer.textContent = label;
+    if (tooltip) {
+      this.footerServer.title = tooltip;
+    }
   }
 
   getFlightHoldButtons(): FlightHoldButtons {

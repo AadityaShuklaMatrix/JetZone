@@ -8,7 +8,7 @@ import {
   UserSession,
   WorldPersistence,
 } from '../server/gameWorld';
-import type { NetJetState, NetTerritory } from '../src/netProtocol';
+import type { NetJetState, NetTerritory, ServerInfo } from '../src/netProtocol';
 
 export interface Env extends AuthEnv {
   GAME_WORLD: DurableObjectNamespace<GameWorld>;
@@ -17,6 +17,8 @@ export interface Env extends AuthEnv {
 
 const SIM_TICK_MS = 33;
 const OFFLINE_ALARM_MS = 1000;
+const DO_WORLD_NAME = 'world-apac-se-v1';
+const DO_LOCATION_HINT: DurableObjectLocationHint = 'apac-se';
 
 class SqliteWorldPersistence implements WorldPersistence {
   private readonly sql: SqlStorage;
@@ -217,6 +219,9 @@ export class GameWorld extends DurableObject<Env> {
   private world!: GameWorldCore;
   private simTimer: ReturnType<typeof setInterval> | null = null;
   private nextSocketSeq = 1;
+  private alarmScheduled: boolean | null = null;
+  private doColo: string | null = null;
+  private doColoPromise: Promise<string> | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -232,6 +237,40 @@ export class GameWorld extends DurableObject<Env> {
       }
       await this.syncSimulationLoop();
     });
+  }
+
+  private async resolveDoColo(): Promise<string> {
+    if (this.doColo) return this.doColo;
+    if (this.doColoPromise) return this.doColoPromise;
+
+    this.doColoPromise = (async () => {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 1500);
+        try {
+          const res = await fetch('https://www.cloudflare.com/cdn-cgi/trace', {
+            signal: controller.signal,
+          });
+          if (res.ok) {
+            const text = await res.text();
+            const match = /^colo=([A-Z0-9]+)$/m.exec(text);
+            if (match?.[1]) {
+              this.doColo = match[1];
+              return this.doColo;
+            }
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch {
+        // Ignore network/timeout errors and fall back to UNKNOWN
+      }
+      return 'UNKNOWN';
+    })().finally(() => {
+      this.doColoPromise = null;
+    });
+
+    return this.doColoPromise;
   }
 
   private makeSocketAdapter(ws: WebSocket, socketId: string): ClientSocket {
@@ -267,7 +306,10 @@ export class GameWorld extends DurableObject<Env> {
           }
         }, SIM_TICK_MS);
       }
-      await this.ctx.storage.deleteAlarm();
+      if (this.alarmScheduled !== false) {
+        await this.ctx.storage.deleteAlarm();
+        this.alarmScheduled = false;
+      }
       return;
     }
 
@@ -290,19 +332,40 @@ export class GameWorld extends DurableObject<Env> {
         ? now + OFFLINE_ALARM_MS
         : Math.max(now + OFFLINE_ALARM_MS, nextCleanup ?? now + OFFLINE_ALARM_MS);
       await this.ctx.storage.setAlarm(alarmAt);
-    } else {
-      // Completely idle — delete alarm so DO hibernates cleanly
+      this.alarmScheduled = true;
+    } else if (this.alarmScheduled !== false) {
+      // Completely idle — delete alarm once so DO hibernates cleanly
       await this.ctx.storage.deleteAlarm();
+      this.alarmScheduled = false;
     }
   }
 
   public async alarm(): Promise<void> {
+    this.alarmScheduled = false;
     this.world.step(Date.now());
     await this.syncSimulationLoop();
   }
 
   public async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+
+    if (url.pathname === '/api/net-info' && request.method === 'GET') {
+      const doColo = await this.resolveDoColo();
+      return new Response(
+        JSON.stringify({
+          doColo,
+          doName: DO_WORLD_NAME,
+          locationHint: DO_LOCATION_HINT,
+          onlineCount: this.world.getOnlineCount(),
+        }),
+        {
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store',
+          },
+        }
+      );
+    }
 
     if (url.pathname.startsWith('/api/auth')) {
       const res = await handleAuthRequest(request, this.world, this.env);
@@ -323,12 +386,21 @@ export class GameWorld extends DurableObject<Env> {
         return new Response('Unauthorized', { status: 401 });
       }
 
+      const edgeColo = request.headers.get('x-edge-colo') || 'UNKNOWN';
+      const doColo = await this.resolveDoColo();
+      const serverInfo: ServerInfo = {
+        edgeColo,
+        doColo,
+        doName: DO_WORLD_NAME,
+        locationHint: DO_LOCATION_HINT,
+      };
+
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       const socketId = `do-${Date.now()}-${this.nextSocketSeq++}`;
 
       this.ctx.acceptWebSocket(server, [user.id, socketId]);
-      this.world.handleConnect(user.id, this.makeSocketAdapter(server, socketId));
+      this.world.handleConnect(user.id, this.makeSocketAdapter(server, socketId), serverInfo);
       await this.syncSimulationLoop();
 
       return new Response(null, { status: 101, webSocket: client });
@@ -344,6 +416,18 @@ export class GameWorld extends DurableObject<Env> {
     if (typeof message === 'string' && message.length > 65_536) return;
     const text = typeof message === 'string' ? message : new TextDecoder().decode(message);
     this.world.handleMessage(userId, text);
+
+    // Hot-path fast exit: avoid async storage calls on every PING / 15 Hz JET_UPDATE
+    // when the timer and alarm state are already synchronized.
+    const hasConnected = this.world.hasConnectedClients();
+    const hasWork = this.world.hasActiveSimulation();
+    if (
+      hasConnected &&
+      this.alarmScheduled === false &&
+      ((hasWork && this.simTimer !== null) || (!hasWork && this.simTimer === null))
+    ) {
+      return;
+    }
     await this.syncSimulationLoop();
   }
 
@@ -368,8 +452,37 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === '/ws' || url.pathname.startsWith('/api/')) {
-      const id = env.GAME_WORLD.idFromName('world-apac-v1');
-      const stub = env.GAME_WORLD.get(id, { locationHint: 'apac' });
+      const id = env.GAME_WORLD.idFromName(DO_WORLD_NAME);
+      const stub = env.GAME_WORLD.get(id, { locationHint: DO_LOCATION_HINT });
+      const cf = (request as Request & { cf?: { colo?: string } }).cf;
+      const edgeColo = typeof cf?.colo === 'string' && cf.colo ? cf.colo : 'UNKNOWN';
+
+      if (url.pathname === '/api/net-info' && request.method === 'GET') {
+        const startedMs = Date.now();
+        const doRes = await stub.fetch(request);
+        const workerToDoMs = Math.max(0, Date.now() - startedMs);
+        const doData = (await doRes.json()) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({
+            edgeColo,
+            workerToDoMs,
+            ...doData,
+          }),
+          {
+            headers: {
+              'Content-Type': 'application/json',
+              'Cache-Control': 'no-store',
+            },
+          }
+        );
+      }
+
+      if (url.pathname === '/ws') {
+        const headers = new Headers(request.headers);
+        headers.set('x-edge-colo', edgeColo);
+        return stub.fetch(new Request(request, { headers }));
+      }
+
       return stub.fetch(request);
     }
     return env.ASSETS.fetch(request);

@@ -11,6 +11,7 @@ import type {
 
 export interface MultiplayerCallbacks {
   onWelcome: (msg: Extract<ServerMessage, { type: 'WELCOME' }>) => void;
+  onJoinRejected?: (msg: Extract<ServerMessage, { type: 'JOIN_REJECTED' }>) => void;
   onPlayerJoined: (msg: Extract<ServerMessage, { type: 'PLAYER_JOINED' }>) => void;
   onJetState: (jet: NetJetState) => void;
   onShotFired: (shot: NetShotEvent) => void;
@@ -136,6 +137,9 @@ export class MultiplayerClient {
           this.playerId = msg.playerId;
           this.callsign = msg.callsign;
           this.callbacks.onWelcome(msg);
+          break;
+        case 'JOIN_REJECTED':
+          this.callbacks.onJoinRejected?.(msg);
           break;
         case 'PLAYER_JOINED':
           this.callbacks.onPlayerJoined(msg);
