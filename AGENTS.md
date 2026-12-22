@@ -19,3 +19,9 @@
 - Whenever you add, upgrade, or remove any dependency in `package.json`, **always update and commit `package-lock.json` in the same commit** — never edit `package.json` alone.
 - Keep installed root packages compatible with transitive `peerDependencies` (including optional peers like `wrangler`'s `vitest` peer range), because Cloudflare Workers Builds runs `npm@10.9.2 clean-install`, which fails with `EUSAGE` if a root package conflicts with an unlocked peer range even when local `npm@11` succeeds.
 - `tests/lockfile.test.ts` runs inside `npm test` / `npm run build` to fail fast on any lockfile drift or peer conflict; after any dependency change, also verify `npx --yes npm@10.9.2 ci --dry-run` exits `0` before pushing.
+
+## 5. Grounded Facts, Authoritative Concurrency & Evidence-Before-Completion Rule
+- **Retrieve before assuming:** Before modifying Cloudflare Durable Objects, WebSockets, alarms, `locationHint`, or D1, read the local official docs in `docs/references/cloudflare/` and the `.agents/skills/jetzone-cloudflare-multiplayer/SKILL.md` skill.
+- **No client-only multiplayer invariants:** Every contested multiplayer action (territory `JOIN`, capture, drop pickup, bombing) must be enforced atomically on the server using $O(1)$ spatial indexing with explicit rejection messages and back-to-back race-condition tests.
+- **Verify in the actual target environment:** Never mark a production latency, placement, or multi-tab claim `[x] DONE` based on `localhost` alone — measure real `edgeColo`, `doColo`, and live RTT first.
+
