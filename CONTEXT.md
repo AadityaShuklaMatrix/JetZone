@@ -38,6 +38,11 @@
 - **Dev server & build:** `npm run dev` at `http://127.0.0.1:5173/`; `npm test` (34 Vitest tests) and `npm run build` pass cleanly.
 
 ## Next Steps
-- Implement **Tactical HUD Redesign — Category 4** (On-Map Tactical Visuals: translucent radial glow rings, crisp callsign pills + HP bars, red nested diamond lock reticle, dashed threat/target lines) and verify live.
-- Implement **Pre-M9 Polish, Juice, Audio & Retention** (Web Audio SFX, contrails/explosions/screen shake, 1-click guest flight + challenge links).
-- Deploy to Cloudflare (`npm run deploy`), then start **Milestone 9** (Missiles & Active Combat Rules).
+- Execute **Gameplay, World & Admin Expansion (6 Staged Upgrades)** in `docs/superpowers/plans/2026-12-20-globejet.md` one stage at a time:
+  - **Stage A:** `Shift+S` aircraft switch + afterburner boost ignition flash & camera kick.
+  - **Stage B:** Play-without-login (Guest Mode) with one-click upgrade to Email/Google to save progress.
+  - **Stage C:** Land-only territory placement (client vector check + server $O(1)$ offline land mask).
+  - **Stage D:** Smart supply drops (Ammo, Missiles, +15s Extra Boost; ≥25 km from new spawn, 30 km player/dedup radius, 50 km named-location broadcast + live directional arrow on floating card).
+  - **Stage E:** City bombing, multi-stage realistic explosion FX, and spatially-bounded persistent ground damage.
+  - **Stage F:** High-security Admin Command Panel (live $O(1)$ stats, zero-trust allowlist + 2FA/Access gate, separate short-lived sessions, live account moderation, immutable audit log).
+- Then finish **Tactical HUD Redesign — Category 4** (On-Map Tactical Visuals), **Pre-M9 Polish/Audio**, Cloudflare deploy (`npm run deploy`), and **Milestone 9+** (Missiles & Active Combat).
