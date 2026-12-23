@@ -11,5 +11,5 @@
     "lib": ["ES2022"],
     "types": ["@cloudflare/workers-types"]
   },
-  "include": ["worker", "server/gameWorld.ts", "server/auth.ts", "src/netProtocol.ts", "src/flightModel.ts"]
+  "include": ["worker", "server/gameWorld.ts", "server/auth.ts", "server/accountStore.ts", "src/netProtocol.ts", "src/flightModel.ts"]
 }

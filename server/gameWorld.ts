@@ -18,7 +18,11 @@ export interface UserAccount {
   googleSub: string | null;
   authProvider: 'email' | 'google' | 'guest';
   nextJetSeq: number;
+  status?: 'active' | 'muted' | 'suspended' | 'banned';
+  statusReason?: string | null;
+  statusUntilMs?: number | null;
   createdAtMs: number;
+  lastSeenMs?: number;
 }
 
 export interface UserSession {
@@ -556,6 +560,46 @@ export class GameWorldCore {
   public deleteSession(tokenHash: string): void {
     this.sessions.delete(tokenHash);
     this.persistence.deleteSession(tokenHash);
+  }
+
+  /**
+   * Caches an account authenticated externally (e.g. Cloudflare D1) in memory
+   * for live combat & WebSocket sessions without duplicating it into DO SQLite.
+   */
+  public syncExternalAccount(account: UserAccount): void {
+    const prev = this.accounts.get(account.id);
+    if (prev) {
+      this.accountsByEmail.delete(prev.email.toLowerCase());
+      if (prev.googleSub) this.accountsByGoogleSub.delete(prev.googleSub);
+    }
+    const merged: UserAccount = {
+      ...account,
+      nextJetSeq: Math.max(account.nextJetSeq, prev?.nextJetSeq ?? 2),
+    };
+    this.accounts.set(merged.id, merged);
+    this.accountsByEmail.set(merged.email.toLowerCase(), merged);
+    if (merged.googleSub) {
+      this.accountsByGoogleSub.set(merged.googleSub, merged);
+    }
+    if (merged.authProvider !== 'guest') {
+      this.offlineGuestExpiryMs.delete(merged.id);
+    }
+
+    if (prev && prev.callsign !== merged.callsign) {
+      for (const terr of this.territories.values()) {
+        if (terr.ownerId === merged.id) {
+          terr.ownerCallsign = merged.callsign;
+          this.persistence.saveTerritory(terr);
+        }
+      }
+      for (const jet of this.jets.values()) {
+        if (jet.ownerId === merged.id) {
+          jet.ownerCallsign = merged.callsign;
+          this.persistence.saveJet(jet);
+          this.broadcastExcept(merged.id, { type: 'JET_STATE', jet });
+        }
+      }
+    }
   }
 
   // ---- Connection Lifecycle ----

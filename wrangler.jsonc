@@ -17,6 +17,14 @@
       }
     ]
   },
+  "d1_databases": [
+    {
+      "binding": "ACCOUNTS_DB",
+      "database_name": "jetzone-accounts",
+      "database_id": "1a68e550-2f60-4514-9e40-0d7cc89ca59f",
+      "migrations_dir": "migrations"
+    }
+  ],
   "migrations": [
     {
       "tag": "v1",

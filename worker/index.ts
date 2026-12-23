@@ -1,5 +1,11 @@
 import { DurableObject } from 'cloudflare:workers';
-import { authenticateRequest, handleAuthRequest, isAllowedOrigin, type AuthEnv } from '../server/auth';
+import {
+  authenticateAccount,
+  authenticateRequest,
+  handleAuthRequest,
+  isAllowedOrigin,
+  type AuthEnv,
+} from '../server/auth';
 import {
   ClientSocket,
   GameWorldCore,
@@ -9,9 +15,11 @@ import {
   WorldPersistence,
 } from '../server/gameWorld';
 import type { NetJetState, NetTerritory, ServerInfo } from '../src/netProtocol';
+import { D1AccountStore } from './d1AccountStore';
 
 export interface Env extends AuthEnv {
   GAME_WORLD: DurableObjectNamespace<GameWorld>;
+  ACCOUNTS_DB?: D1Database;
   ASSETS: Fetcher;
 }
 
@@ -19,12 +27,15 @@ const SIM_TICK_MS = 33;
 const OFFLINE_ALARM_MS = 1000;
 const DO_WORLD_NAME = 'world-apac-se-v1';
 const DO_LOCATION_HINT: DurableObjectLocationHint = 'apac-se';
+const INTERNAL_AUTH_HEADER = 'x-d1-auth-user';
 
 class SqliteWorldPersistence implements WorldPersistence {
   private readonly sql: SqlStorage;
+  private readonly skipLegacyAccounts: boolean;
 
-  constructor(sql: SqlStorage) {
+  constructor(sql: SqlStorage, skipLegacyAccounts = false) {
     this.sql = sql;
+    this.skipLegacyAccounts = skipLegacyAccounts;
     this.initSchema();
   }
 
@@ -63,49 +74,52 @@ class SqliteWorldPersistence implements WorldPersistence {
 
   public loadAll(): PersistedWorldSnapshot {
     const accounts: UserAccount[] = [];
-    for (const row of this.sql
-      .exec<{
-        id: string;
-        email: string;
-        callsign: string;
-        password_hash: string | null;
-        google_sub: string | null;
-        auth_provider: string;
-        next_jet_seq: number;
-        created_at_ms: number;
-      }>('SELECT * FROM users')
-      .toArray()) {
-      accounts.push({
-        id: row.id,
-        email: row.email,
-        callsign: row.callsign,
-        passwordHash: row.password_hash,
-        googleSub: row.google_sub,
-        authProvider:
-          row.auth_provider === 'google'
-            ? 'google'
-            : row.auth_provider === 'guest'
-              ? 'guest'
-              : 'email',
-        nextJetSeq: row.next_jet_seq,
-        createdAtMs: row.created_at_ms,
-      });
-    }
-
-    const now = Date.now();
-    this.sql.exec('DELETE FROM sessions WHERE expires_at_ms <= ?', now);
     const sessions: UserSession[] = [];
-    for (const row of this.sql
-      .exec<{ token_hash: string; user_id: string; expires_at_ms: number }>(
-        'SELECT token_hash, user_id, expires_at_ms FROM sessions WHERE expires_at_ms > ?',
-        now
-      )
-      .toArray()) {
-      sessions.push({
-        tokenHash: row.token_hash,
-        userId: row.user_id,
-        expiresAtMs: row.expires_at_ms,
-      });
+
+    if (!this.skipLegacyAccounts) {
+      for (const row of this.sql
+        .exec<{
+          id: string;
+          email: string;
+          callsign: string;
+          password_hash: string | null;
+          google_sub: string | null;
+          auth_provider: string;
+          next_jet_seq: number;
+          created_at_ms: number;
+        }>('SELECT * FROM users')
+        .toArray()) {
+        accounts.push({
+          id: row.id,
+          email: row.email,
+          callsign: row.callsign,
+          passwordHash: row.password_hash,
+          googleSub: row.google_sub,
+          authProvider:
+            row.auth_provider === 'google'
+              ? 'google'
+              : row.auth_provider === 'guest'
+                ? 'guest'
+                : 'email',
+          nextJetSeq: row.next_jet_seq,
+          createdAtMs: row.created_at_ms,
+        });
+      }
+
+      const now = Date.now();
+      this.sql.exec('DELETE FROM sessions WHERE expires_at_ms <= ?', now);
+      for (const row of this.sql
+        .exec<{ token_hash: string; user_id: string; expires_at_ms: number }>(
+          'SELECT token_hash, user_id, expires_at_ms FROM sessions WHERE expires_at_ms > ?',
+          now
+        )
+        .toArray()) {
+        sessions.push({
+          tokenHash: row.token_hash,
+          userId: row.user_id,
+          expiresAtMs: row.expires_at_ms,
+        });
+      }
     }
 
     const territories: NetTerritory[] = [];
@@ -226,13 +240,30 @@ export class GameWorld extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
-      const persistence = new SqliteWorldPersistence(ctx.storage.sql);
+      const persistence = new SqliteWorldPersistence(ctx.storage.sql, Boolean(env.ACCOUNTS_DB));
       this.world = new GameWorldCore(persistence);
 
       // Re-attach any hibernated WebSocket clients seamlessly
       for (const ws of ctx.getWebSockets()) {
-        const [userId, socketId] = ctx.getTags(ws);
+        const [userId, socketId, callsignTag, providerTag] = ctx.getTags(ws);
         if (!userId || !socketId) continue;
+        if (!this.world.findAccountById(userId) && callsignTag) {
+          this.world.syncExternalAccount({
+            id: userId,
+            email: '',
+            callsign: callsignTag,
+            passwordHash: null,
+            googleSub: null,
+            authProvider:
+              providerTag === 'google'
+                ? 'google'
+                : providerTag === 'guest'
+                  ? 'guest'
+                  : 'email',
+            nextJetSeq: 2,
+            createdAtMs: Date.now(),
+          });
+        }
         this.world.handleConnect(userId, this.makeSocketAdapter(ws, socketId));
       }
       await this.syncSimulationLoop();
@@ -357,6 +388,7 @@ export class GameWorld extends DurableObject<Env> {
           doName: DO_WORLD_NAME,
           locationHint: DO_LOCATION_HINT,
           onlineCount: this.world.getOnlineCount(),
+          accountStore: this.env.ACCOUNTS_DB ? 'D1' : 'DO_SQLITE',
         }),
         {
           headers: {
@@ -365,6 +397,31 @@ export class GameWorld extends DurableObject<Env> {
           },
         }
       );
+    }
+
+    if (url.pathname === '/internal/account-promoted' && request.method === 'POST') {
+      try {
+        const account = (await request.json()) as UserAccount;
+        if (account && typeof account.id === 'string') {
+          this.world.syncExternalAccount(account);
+        }
+      } catch {
+        // Ignore malformed internal sync
+      }
+      return new Response('ok');
+    }
+
+    if (url.pathname === '/internal/disconnect' && request.method === 'POST') {
+      try {
+        const body = (await request.json()) as { userId?: string };
+        if (body && typeof body.userId === 'string') {
+          this.world.disconnectUser(body.userId);
+          await this.syncSimulationLoop();
+        }
+      } catch {
+        // Ignore malformed internal disconnect
+      }
+      return new Response('ok');
     }
 
     if (url.pathname.startsWith('/api/auth')) {
@@ -381,8 +438,33 @@ export class GameWorld extends DurableObject<Env> {
         return new Response('Forbidden origin', { status: 403 });
       }
 
-      const user = await authenticateRequest(request.headers.get('cookie'), this.world);
-      if (!user) {
+      let wsUserId: string | null = null;
+      let wsCallsign = 'PILOT';
+      let wsProvider: 'email' | 'google' | 'guest' = 'email';
+
+      const d1Header = request.headers.get(INTERNAL_AUTH_HEADER);
+      if (this.env.ACCOUNTS_DB && d1Header) {
+        try {
+          const parsed = JSON.parse(d1Header) as UserAccount;
+          if (parsed && typeof parsed.id === 'string' && parsed.id.length > 0) {
+            this.world.syncExternalAccount(parsed);
+            wsUserId = parsed.id;
+            wsCallsign = parsed.callsign;
+            wsProvider = parsed.authProvider;
+          }
+        } catch {
+          return new Response('Unauthorized', { status: 401 });
+        }
+      } else {
+        const user = await authenticateRequest(request.headers.get('cookie'), this.world);
+        if (user) {
+          wsUserId = user.id;
+          wsCallsign = user.callsign;
+          wsProvider = user.authProvider;
+        }
+      }
+
+      if (!wsUserId) {
         return new Response('Unauthorized', { status: 401 });
       }
 
@@ -399,8 +481,8 @@ export class GameWorld extends DurableObject<Env> {
       const [client, server] = Object.values(pair);
       const socketId = `do-${Date.now()}-${this.nextSocketSeq++}`;
 
-      this.ctx.acceptWebSocket(server, [user.id, socketId]);
-      this.world.handleConnect(user.id, this.makeSocketAdapter(server, socketId), serverInfo);
+      this.ctx.acceptWebSocket(server, [wsUserId, socketId, wsCallsign, wsProvider]);
+      this.world.handleConnect(wsUserId, this.makeSocketAdapter(server, socketId), serverInfo);
       await this.syncSimulationLoop();
 
       return new Response(null, { status: 101, webSocket: client });
@@ -477,8 +559,63 @@ export default {
         );
       }
 
+      // Unified Global Account DB (Cloudflare D1) handles auth at the Worker edge
+      if (env.ACCOUNTS_DB) {
+        const accountStore = new D1AccountStore(env.ACCOUNTS_DB, {
+          onAccountPromoted: async (account) => {
+            await stub.fetch('https://internal/internal/account-promoted', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(account),
+            });
+          },
+          onDisconnectUser: async (userId) => {
+            await stub.fetch('https://internal/internal/disconnect', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ userId }),
+            });
+          },
+        });
+
+        if (url.pathname.startsWith('/api/auth')) {
+          return handleAuthRequest(request, accountStore, env);
+        }
+
+        if (url.pathname === '/ws') {
+          if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+            return new Response('Expected WebSocket upgrade', { status: 426 });
+          }
+          if (!isAllowedOrigin(request, env)) {
+            return new Response('Forbidden origin', { status: 403 });
+          }
+          const account = await authenticateAccount(request.headers.get('cookie'), accountStore);
+          if (!account) {
+            return new Response('Unauthorized', { status: 401 });
+          }
+          const headers = new Headers(request.headers);
+          headers.set('x-edge-colo', edgeColo);
+          headers.set(
+            INTERNAL_AUTH_HEADER,
+            JSON.stringify({
+              id: account.id,
+              email: account.email,
+              callsign: account.callsign,
+              passwordHash: null,
+              googleSub: account.googleSub,
+              authProvider: account.authProvider,
+              nextJetSeq: account.nextJetSeq,
+              status: account.status ?? 'active',
+              createdAtMs: account.createdAtMs,
+            })
+          );
+          return stub.fetch(new Request(request, { headers }));
+        }
+      }
+
       if (url.pathname === '/ws') {
         const headers = new Headers(request.headers);
+        headers.delete(INTERNAL_AUTH_HEADER);
         headers.set('x-edge-colo', edgeColo);
         return stub.fetch(new Request(request, { headers }));
       }

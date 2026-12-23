@@ -1,5 +1,15 @@
 import type { AuthMeResponse, AuthUser } from '../src/netProtocol';
-import type { GameWorldCore, UserAccount } from './gameWorld';
+import { createWorldAccountStore, isAccountBlocked, type AccountStore } from './accountStore';
+import { GameWorldCore, type UserAccount } from './gameWorld';
+
+export type AuthStoreInput = AccountStore | GameWorldCore;
+
+function resolveAccountStore(storeOrWorld: AuthStoreInput): AccountStore {
+  if (storeOrWorld instanceof GameWorldCore) {
+    return createWorldAccountStore(storeOrWorld);
+  }
+  return storeOrWorld;
+}
 
 export const SESSION_COOKIE_NAME = 'jetzone_session';
 export const OAUTH_STATE_COOKIE_NAME = 'jetzone_oauth_state';
@@ -253,31 +263,45 @@ function generateGuestCallsign(): string {
 
 async function getSessionAccountFromCookie(
   cookieHeader: string | null,
-  world: GameWorldCore
+  store: AccountStore
 ): Promise<{ account: UserAccount; tokenHash: string } | null> {
   const cookies = parseCookies(cookieHeader);
   const rawToken = cookies[SESSION_COOKIE_NAME];
   if (!rawToken) return null;
   const tokenHash = await sha256Hex(rawToken);
-  const account = world.getAccountBySessionHash(tokenHash, Date.now());
+  const now = Date.now();
+  const account = await store.getAccountBySessionHash(tokenHash, now);
   if (!account) return null;
+  if (isAccountBlocked(account, now).blocked) {
+    return null;
+  }
   return { account, tokenHash };
+}
+
+export async function authenticateAccount(
+  cookieHeader: string | null,
+  storeOrWorld: AuthStoreInput
+): Promise<UserAccount | null> {
+  const store = resolveAccountStore(storeOrWorld);
+  const found = await getSessionAccountFromCookie(cookieHeader, store);
+  return found ? found.account : null;
 }
 
 export async function authenticateRequest(
   cookieHeader: string | null,
-  world: GameWorldCore
+  storeOrWorld: AuthStoreInput
 ): Promise<AuthUser | null> {
-  const found = await getSessionAccountFromCookie(cookieHeader, world);
-  if (!found) return null;
-  return toAuthUser(found.account);
+  const account = await authenticateAccount(cookieHeader, storeOrWorld);
+  if (!account) return null;
+  return toAuthUser(account);
 }
 
 export async function handleAuthRequest(
   request: Request,
-  world: GameWorldCore,
+  storeOrWorld: AuthStoreInput,
   env: AuthEnv
 ): Promise<Response> {
+  const store = resolveAccountStore(storeOrWorld);
   const url = new URL(request.url);
   const pathname = url.pathname;
   const isHttps = url.protocol === 'https:';
@@ -289,7 +313,7 @@ export async function handleAuthRequest(
   }
 
   if (pathname === '/api/auth/me' && request.method === 'GET') {
-    const user = await authenticateRequest(request.headers.get('cookie'), world);
+    const user = await authenticateRequest(request.headers.get('cookie'), store);
     const body: AuthMeResponse = {
       authenticated: Boolean(user),
       user,
@@ -299,8 +323,8 @@ export async function handleAuthRequest(
   }
 
   if (pathname === '/api/auth/guest' && request.method === 'POST') {
-    world.pruneExpiredGuests(Date.now());
-    const existing = await getSessionAccountFromCookie(request.headers.get('cookie'), world);
+    await store.pruneExpiredGuests(Date.now());
+    const existing = await getSessionAccountFromCookie(request.headers.get('cookie'), store);
     if (existing) {
       return jsonResponse({
         authenticated: true,
@@ -316,7 +340,7 @@ export async function handleAuthRequest(
 
     const callsign = generateGuestCallsign();
     const guestEmail = `guest_${generateToken(8)}@guest.jetzone.local`;
-    const account = world.createAccount({
+    const account = await store.createAccount({
       email: guestEmail,
       callsign,
       passwordHash: null,
@@ -325,7 +349,7 @@ export async function handleAuthRequest(
 
     const rawToken = generateToken(32);
     const tokenHash = await sha256Hex(rawToken);
-    world.createSession(tokenHash, account.id, Date.now() + GUEST_SESSION_TTL_MS);
+    await store.createSession(tokenHash, account.id, Date.now() + GUEST_SESSION_TTL_MS);
 
     return jsonResponse(
       { authenticated: true, user: toAuthUser(account), googleEnabled },
@@ -359,7 +383,7 @@ export async function handleAuthRequest(
       return jsonResponse({ error: 'Password is too long.' }, 400);
     }
 
-    if (world.findAccountByEmail(email)) {
+    if (await store.findAccountByEmail(email)) {
       return jsonResponse({ error: 'An account with this email already exists. Please sign in.' }, 409);
     }
 
@@ -368,21 +392,21 @@ export async function handleAuthRequest(
 
     // If the caller is currently playing as a guest, promote their live account in-place
     // so their territories, jets, and active WebSocket stay intact.
-    const existingSession = await getSessionAccountFromCookie(request.headers.get('cookie'), world);
+    const existingSession = await getSessionAccountFromCookie(request.headers.get('cookie'), store);
     let account: UserAccount | null = null;
     if (existingSession && existingSession.account.authProvider === 'guest') {
-      account = world.promoteGuestAccount(existingSession.account.id, {
+      account = await store.promoteGuestAccount(existingSession.account.id, {
         email,
         callsign,
         passwordHash,
         authProvider: 'email',
       });
       if (account) {
-        world.deleteSession(existingSession.tokenHash);
+        await store.deleteSession(existingSession.tokenHash);
       }
     }
     if (!account) {
-      account = world.createAccount({
+      account = await store.createAccount({
         email,
         callsign,
         passwordHash,
@@ -392,7 +416,7 @@ export async function handleAuthRequest(
 
     const rawToken = generateToken(32);
     const tokenHash = await sha256Hex(rawToken);
-    world.createSession(tokenHash, account.id, Date.now() + SESSION_TTL_MS);
+    await store.createSession(tokenHash, account.id, Date.now() + SESSION_TTL_MS);
 
     return jsonResponse(
       { authenticated: true, user: toAuthUser(account), googleEnabled },
@@ -418,7 +442,7 @@ export async function handleAuthRequest(
     if (password.length > MAX_PASSWORD_LEN) {
       return jsonResponse({ error: 'Invalid email or password.' }, 401);
     }
-    const account = world.findAccountByEmail(email);
+    const account = await store.findAccountByEmail(email);
 
     if (!account || !account.passwordHash) {
       return jsonResponse({ error: 'Invalid email or password.' }, 401);
@@ -427,10 +451,14 @@ export async function handleAuthRequest(
     if (!ok) {
       return jsonResponse({ error: 'Invalid email or password.' }, 401);
     }
+    const blockState = isAccountBlocked(account, Date.now());
+    if (blockState.blocked) {
+      return jsonResponse({ error: blockState.reason ?? 'Account suspended.' }, 403);
+    }
 
     const rawToken = generateToken(32);
     const tokenHash = await sha256Hex(rawToken);
-    world.createSession(tokenHash, account.id, Date.now() + SESSION_TTL_MS);
+    await store.createSession(tokenHash, account.id, Date.now() + SESSION_TTL_MS);
 
     return jsonResponse(
       { authenticated: true, user: toAuthUser(account), googleEnabled },
@@ -444,11 +472,11 @@ export async function handleAuthRequest(
     const rawToken = cookies[SESSION_COOKIE_NAME];
     if (rawToken) {
       const tokenHash = await sha256Hex(rawToken);
-      const account = world.getAccountBySessionHash(tokenHash, Date.now());
-      world.deleteSession(tokenHash);
+      const account = await store.getAccountBySessionHash(tokenHash, Date.now());
+      await store.deleteSession(tokenHash);
       if (account) {
         // Trigger clean disconnect return-to-base for any active socket
-        world.disconnectUser(account.id);
+        await store.disconnectUser(account.id);
       }
     }
     return jsonResponse(
@@ -543,9 +571,9 @@ export async function handleAuthRequest(
 
     const email = normalizeEmail(profile.email);
     const googleSub = profile.sub ?? null;
-    let account = googleSub ? world.findAccountByGoogleSub(googleSub) : null;
+    let account = googleSub ? await store.findAccountByGoogleSub(googleSub) : null;
     if (!account) {
-      const existingByEmail = world.findAccountByEmail(email);
+      const existingByEmail = await store.findAccountByEmail(email);
       if (existingByEmail) {
         if (existingByEmail.authProvider === 'email' && existingByEmail.passwordHash && !existingByEmail.googleSub) {
           // Do not silently merge Google Sign-In into an unverified password account
@@ -554,9 +582,9 @@ export async function handleAuthRequest(
         account = existingByEmail;
       } else {
         const callsign = sanitizeCallsign(profile.given_name || profile.name, email);
-        const existingGuest = await getSessionAccountFromCookie(request.headers.get('cookie'), world);
+        const existingGuest = await getSessionAccountFromCookie(request.headers.get('cookie'), store);
         if (existingGuest && existingGuest.account.authProvider === 'guest') {
-          account = world.promoteGuestAccount(existingGuest.account.id, {
+          account = await store.promoteGuestAccount(existingGuest.account.id, {
             email,
             callsign,
             passwordHash: null,
@@ -564,11 +592,11 @@ export async function handleAuthRequest(
             authProvider: 'google',
           });
           if (account) {
-            world.deleteSession(existingGuest.tokenHash);
+            await store.deleteSession(existingGuest.tokenHash);
           }
         }
         if (!account) {
-          account = world.createAccount({
+          account = await store.createAccount({
             email,
             callsign,
             passwordHash: null,
@@ -579,9 +607,13 @@ export async function handleAuthRequest(
       }
     }
 
+    if (isAccountBlocked(account, Date.now()).blocked) {
+      return Response.redirect(`${origin}/?authError=account_suspended`, 302);
+    }
+
     const rawToken = generateToken(32);
     const tokenHash = await sha256Hex(rawToken);
-    world.createSession(tokenHash, account.id, Date.now() + SESSION_TTL_MS);
+    await store.createSession(tokenHash, account.id, Date.now() + SESSION_TTL_MS);
 
     const headers = new Headers({ Location: `${origin}/` });
     headers.append('Set-Cookie', buildSessionCookie(rawToken, isHttps));
