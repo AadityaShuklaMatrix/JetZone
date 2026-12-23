@@ -81,6 +81,7 @@ export class TerrainMapController {
 
     this.map.on('style.load', () => {
       this.stripHeavyLayers();
+      this.applyTacticalTerrainTheme();
       this.ensureTerritoryLayers();
       this.loaded = true;
       if (this.pendingOwnedTerritories.length > 0) {
@@ -155,7 +156,7 @@ export class TerrainMapController {
       filter: ['==', ['geometry-type'], 'Polygon'],
       paint: {
         'fill-color': '#22c55e',
-        'fill-opacity': 0.16,
+        'fill-opacity': 0.22,
       },
     });
 
@@ -167,8 +168,8 @@ export class TerrainMapController {
       paint: {
         'line-color': '#39ff88',
         'line-width': 6,
-        'line-opacity': 0.32,
-        'line-blur': 2,
+        'line-opacity': 0.36,
+        'line-blur': 2.5,
       },
     });
 
@@ -178,8 +179,8 @@ export class TerrainMapController {
       source: 'home-territory',
       filter: ['==', ['geometry-type'], 'Polygon'],
       paint: {
-        'line-color': '#15803d',
-        'line-width': 2.4,
+        'line-color': '#39ff88',
+        'line-width': 2.2,
         'line-opacity': 0.96,
       },
     });
@@ -193,7 +194,7 @@ export class TerrainMapController {
         'circle-radius': 8,
         'circle-color': 'rgba(57, 255, 136, 0.22)',
         'circle-stroke-width': 1.8,
-        'circle-stroke-color': '#15803d',
+        'circle-stroke-color': '#39ff88',
       },
     });
 
@@ -204,9 +205,9 @@ export class TerrainMapController {
       filter: ['==', ['geometry-type'], 'Point'],
       paint: {
         'circle-radius': 3.5,
-        'circle-color': '#16a34a',
+        'circle-color': '#39ff88',
         'circle-stroke-width': 1.5,
-        'circle-stroke-color': '#ffffff',
+        'circle-stroke-color': '#06150e',
       },
     });
 
@@ -223,7 +224,7 @@ export class TerrainMapController {
         filter: ['==', ['geometry-type'], 'Polygon'],
         paint: {
           'fill-color': '#ef4444',
-          'fill-opacity': 0.15,
+          'fill-opacity': 0.2,
         },
       });
 
@@ -233,9 +234,9 @@ export class TerrainMapController {
         source: 'remote-territories',
         filter: ['==', ['geometry-type'], 'Polygon'],
         paint: {
-          'line-color': '#f87171',
+          'line-color': '#ff4d5a',
           'line-width': 6,
-          'line-opacity': 0.28,
+          'line-opacity': 0.34,
           'line-blur': 3,
         },
       });
@@ -246,9 +247,9 @@ export class TerrainMapController {
         source: 'remote-territories',
         filter: ['==', ['geometry-type'], 'Polygon'],
         paint: {
-          'line-color': '#dc2626',
-          'line-width': 2.4,
-          'line-opacity': 0.92,
+          'line-color': '#ff4d5a',
+          'line-width': 2.2,
+          'line-opacity': 0.94,
         },
       });
 
@@ -366,10 +367,151 @@ export class TerrainMapController {
       const id = layer.id.toLowerCase();
       if (
         layer.type === 'fill-extrusion' ||
+        id.includes('one_way_arrow') ||
+        id.includes('shield') ||
         CLUTTER_LAYER_PATTERNS.some((pattern) => id.includes(pattern))
       ) {
         if (this.map.getLayer(layer.id)) {
           this.map.removeLayer(layer.id);
+        }
+      }
+    }
+  }
+
+  /**
+   * Re-themes the OpenFreeMap Liberty vector style in-place into a fast 60 FPS
+   * dark-green tactical terrain map (deep forest land, dark navy ocean, crisp
+   * city labels, zero raster-dem hillshading or extra tile requests).
+   */
+  private applyTacticalTerrainTheme(): void {
+    const layers = this.map.getStyle().layers ?? [];
+    const safePaint = (layerId: string, prop: string, value: unknown) => {
+      try {
+        this.map.setPaintProperty(layerId, prop, value);
+      } catch {
+        // Ignore unsupported property on optional/custom layers
+      }
+    };
+
+    for (const layer of layers) {
+      const id = layer.id;
+      const lower = id.toLowerCase();
+
+      if (layer.type === 'background') {
+        safePaint(id, 'background-color', '#0c1e15');
+        continue;
+      }
+
+      if (layer.type === 'raster' && lower === 'natural_earth') {
+        safePaint(id, 'raster-brightness-min', 0.03);
+        safePaint(id, 'raster-brightness-max', 0.26);
+        safePaint(id, 'raster-contrast', 0.28);
+        safePaint(id, 'raster-saturation', -0.35);
+        safePaint(id, 'raster-hue-rotate', 40);
+        safePaint(id, 'raster-opacity', ['interpolate', ['linear'], ['zoom'], 0, 0.72, 6, 0.45, 8, 0]);
+        continue;
+      }
+
+      if (layer.type === 'fill') {
+        if (lower === 'water') {
+          safePaint(id, 'fill-color', '#061523');
+          safePaint(id, 'fill-opacity', 1);
+        } else if (lower === 'landcover_wood') {
+          safePaint(id, 'fill-color', '#0a2214');
+          safePaint(id, 'fill-opacity', 0.9);
+        } else if (lower === 'park') {
+          safePaint(id, 'fill-color', '#122e1d');
+          safePaint(id, 'fill-opacity', 0.85);
+        } else if (lower === 'landcover_grass') {
+          safePaint(id, 'fill-color', '#132d1c');
+          safePaint(id, 'fill-opacity', 0.8);
+        } else if (lower === 'landcover_wetland') {
+          safePaint(id, 'fill-color', '#0d2624');
+          safePaint(id, 'fill-opacity', 0.8);
+        } else if (lower === 'landcover_sand') {
+          safePaint(id, 'fill-color', '#1a291b');
+          safePaint(id, 'fill-opacity', 0.82);
+        } else if (lower === 'landcover_ice') {
+          safePaint(id, 'fill-color', '#182f32');
+          safePaint(id, 'fill-opacity', 0.85);
+        } else if (lower === 'landuse_residential') {
+          safePaint(id, 'fill-color', '#13241c');
+          safePaint(id, 'fill-opacity', 0.82);
+        } else if (lower.startsWith('landuse_')) {
+          safePaint(id, 'fill-color', '#12261c');
+          safePaint(id, 'fill-opacity', 0.65);
+        } else if (lower === 'aeroway_fill') {
+          safePaint(id, 'fill-color', '#182b23');
+        } else if (lower === 'road_area_pattern') {
+          safePaint(id, 'fill-color', '#162920');
+        }
+        continue;
+      }
+
+      if (layer.type === 'line') {
+        if (lower.startsWith('waterway')) {
+          safePaint(id, 'line-color', '#0b263a');
+        } else if (lower === 'park_outline') {
+          safePaint(id, 'line-color', '#1c442b');
+          safePaint(id, 'line-opacity', 0.55);
+        } else if (lower === 'aeroway_runway') {
+          safePaint(id, 'line-color', '#325241');
+        } else if (lower === 'aeroway_taxiway') {
+          safePaint(id, 'line-color', '#253e31');
+        } else if (lower === 'boundary_2') {
+          safePaint(id, 'line-color', '#336b4f');
+          safePaint(id, 'line-opacity', 0.78);
+        } else if (lower === 'boundary_3') {
+          safePaint(id, 'line-color', '#254f3b');
+          safePaint(id, 'line-opacity', 0.65);
+        } else if (lower === 'boundary_disputed') {
+          safePaint(id, 'line-color', '#3f6e52');
+          safePaint(id, 'line-opacity', 0.6);
+        } else if (lower.includes('casing')) {
+          safePaint(id, 'line-color', '#08140e');
+        } else if (lower.includes('motorway')) {
+          safePaint(id, 'line-color', '#345e46');
+        } else if (lower.includes('trunk') || lower.includes('primary')) {
+          safePaint(id, 'line-color', '#284a37');
+        } else if (lower.includes('secondary') || lower.includes('tertiary')) {
+          safePaint(id, 'line-color', '#1e392a');
+        } else if (lower.includes('rail')) {
+          safePaint(id, 'line-color', '#1f362c');
+        } else if (lower.includes('road') || lower.includes('bridge') || lower.includes('tunnel')) {
+          safePaint(id, 'line-color', '#172d21');
+        }
+        continue;
+      }
+
+      if (layer.type === 'symbol') {
+        if (lower.includes('water')) {
+          safePaint(id, 'text-color', '#5b8fb0');
+          safePaint(id, 'text-halo-color', '#04101b');
+          safePaint(id, 'text-halo-width', 1.2);
+        } else if (lower.startsWith('label_country')) {
+          safePaint(id, 'text-color', '#b9e8cc');
+          safePaint(id, 'text-halo-color', '#05110b');
+          safePaint(id, 'text-halo-width', 1.4);
+        } else if (lower === 'label_state') {
+          safePaint(id, 'text-color', '#88bfa0');
+          safePaint(id, 'text-halo-color', '#05110b');
+          safePaint(id, 'text-halo-width', 1.2);
+        } else if (lower === 'label_city_capital' || lower === 'label_city') {
+          safePaint(id, 'text-color', '#dff7e8');
+          safePaint(id, 'text-halo-color', '#05110b');
+          safePaint(id, 'text-halo-width', 1.4);
+        } else if (lower.startsWith('label_')) {
+          safePaint(id, 'text-color', '#a3cbb4');
+          safePaint(id, 'text-halo-color', '#05110b');
+          safePaint(id, 'text-halo-width', 1.2);
+        } else if (lower === 'airport') {
+          safePaint(id, 'text-color', '#8fd4b0');
+          safePaint(id, 'text-halo-color', '#05110b');
+          safePaint(id, 'text-halo-width', 1.2);
+        } else if (lower.startsWith('highway-name')) {
+          safePaint(id, 'text-color', '#7da68f');
+          safePaint(id, 'text-halo-color', '#07140d');
+          safePaint(id, 'text-halo-width', 1.1);
         }
       }
     }
