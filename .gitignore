@@ -5,3 +5,4 @@ data/
 *.log
 .agents/
 skills-lock.json
+.spannercg/
