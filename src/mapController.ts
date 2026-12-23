@@ -154,7 +154,7 @@ export class TerrainMapController {
       source: 'home-territory',
       filter: ['==', ['geometry-type'], 'Polygon'],
       paint: {
-        'fill-color': '#0ea5e9',
+        'fill-color': '#22c55e',
         'fill-opacity': 0.16,
       },
     });
@@ -165,10 +165,10 @@ export class TerrainMapController {
       source: 'home-territory',
       filter: ['==', ['geometry-type'], 'Polygon'],
       paint: {
-        'line-color': '#38bdf8',
-        'line-width': 7,
-        'line-opacity': 0.28,
-        'line-blur': 3,
+        'line-color': '#39ff88',
+        'line-width': 6,
+        'line-opacity': 0.32,
+        'line-blur': 2,
       },
     });
 
@@ -178,9 +178,9 @@ export class TerrainMapController {
       source: 'home-territory',
       filter: ['==', ['geometry-type'], 'Polygon'],
       paint: {
-        'line-color': '#0284c7',
-        'line-width': 2.6,
-        'line-opacity': 0.95,
+        'line-color': '#15803d',
+        'line-width': 2.4,
+        'line-opacity': 0.96,
       },
     });
 
@@ -190,10 +190,10 @@ export class TerrainMapController {
       source: 'home-territory',
       filter: ['==', ['geometry-type'], 'Point'],
       paint: {
-        'circle-radius': 9,
-        'circle-color': 'rgba(14, 165, 233, 0.25)',
-        'circle-stroke-width': 2,
-        'circle-stroke-color': '#0284c7',
+        'circle-radius': 8,
+        'circle-color': 'rgba(57, 255, 136, 0.22)',
+        'circle-stroke-width': 1.8,
+        'circle-stroke-color': '#15803d',
       },
     });
 
@@ -203,8 +203,8 @@ export class TerrainMapController {
       source: 'home-territory',
       filter: ['==', ['geometry-type'], 'Point'],
       paint: {
-        'circle-radius': 4,
-        'circle-color': '#0284c7',
+        'circle-radius': 3.5,
+        'circle-color': '#16a34a',
         'circle-stroke-width': 1.5,
         'circle-stroke-color': '#ffffff',
       },

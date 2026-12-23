@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { snapToWorldHex } from '../src/hexGrid';
 import {
   ClientSocket,
   DISCONNECT_GRACE_MS,
@@ -314,6 +315,7 @@ describe('GameWorldCore — exhaustive security, anti-cheat, combat, and offline
       world.handleMessage(alpha.id, huge);
       expect(bravoClient.messages).toHaveLength(0);
 
+      const alphaHex = snapToWorldHex(37.77, -122.42);
       // Out-of-bounds lat/lng
       world.handleMessage(
         alpha.id,
@@ -322,14 +324,14 @@ describe('GameWorldCore — exhaustive security, anti-cheat, combat, and offline
           jet: makeJetPayload('alpha-j1', 'terr-alpha', 999, -122.42, { flying: true, speedKmh: 1000 }),
         })
       );
-      expect(persistence.jets.get('alpha-j1')!.lat).toBeCloseTo(37.77, 4);
+      expect(persistence.jets.get('alpha-j1')!.lat).toBeCloseTo(alphaHex.centerLat, 4);
 
       // Malformed JSON string with null/string speed
       world.handleMessage(
         alpha.id,
         '{"type":"JET_UPDATE","jet":{"id":"alpha-j1","lat":null,"lng":-122.42,"headingDeg":0,"speedKmh":1000,"turnRateDegPerSec":0,"boostTimerSec":15,"flying":true}}'
       );
-      expect(persistence.jets.get('alpha-j1')!.lat).toBeCloseTo(37.77, 4);
+      expect(persistence.jets.get('alpha-j1')!.lat).toBeCloseTo(alphaHex.centerLat, 4);
 
       // Trying to update another player's jet -> strictly ignored
       world.handleMessage(
@@ -747,11 +749,12 @@ describe('GameWorldCore — exhaustive security, anti-cheat, combat, and offline
         world.step(Date.now());
       }
 
+      const alphaHex = snapToWorldHex(37.77, -122.42);
       const landed = persistence.jets.get('alpha-j1')!;
       expect(landed.flying).toBe(false);
       expect(landed.landedTerritoryId).toBe('terr-alpha');
-      expect(landed.lat).toBeCloseTo(37.77, 4);
-      expect(landed.lng).toBeCloseTo(-122.42, 4);
+      expect(landed.lat).toBeCloseTo(alphaHex.centerLat, 4);
+      expect(landed.lng).toBeCloseTo(alphaHex.centerLng, 4);
     });
 
     it('does NOT trigger disconnect return-to-base when a second tab replaces the same account socket', () => {

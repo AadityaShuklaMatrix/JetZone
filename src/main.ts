@@ -26,6 +26,7 @@ import {
   FALLBACK_REGIONS,
   isLandLocationForBase,
 } from './territoryRegion';
+import { buildWorldHex, getHexRing, hexKey, latLngToHexAxial, snapToWorldHex } from './hexGrid';
 import { isLandCoordinate } from './landMask';
 import {
   advanceCoords,
@@ -966,24 +967,32 @@ function recenterOnJet(preferredZoom?: number): void {
 }
 
 function pickNonOverlappingBaseCoords(lat: number, lng: number): { lat: number; lng: number } {
-  const existing = [...remoteTerritories.values(), ...ownedTerritories.values()];
-  const isClear = (cLat: number, cLng: number): boolean =>
-    existing.every((t) => approxDistanceKm(cLat, cLng, t.centerLat, t.centerLng) >= 6.0);
-  const isValidCandidate = (cLat: number, cLng: number): boolean =>
-    isLandCoordinate(cLat, cLng) && isClear(cLat, cLng);
+  const occupied = new Set<string>();
+  for (const t of remoteTerritories.values()) {
+    const a = latLngToHexAxial(t.centerLat, t.centerLng);
+    occupied.add(hexKey(a.q, a.r));
+  }
+  for (const t of ownedTerritories.values()) {
+    const a = latLngToHexAxial(t.centerLat, t.centerLng);
+    occupied.add(hexKey(a.q, a.r));
+  }
 
-  if (isValidCandidate(lat, lng)) return { lat, lng };
+  const origin = snapToWorldHex(lat, lng);
+  if (isLandCoordinate(origin.centerLat, origin.centerLng) && !occupied.has(origin.key)) {
+    return { lat: origin.centerLat, lng: origin.centerLng };
+  }
 
-  const bearings = [90, 45, 135, 270, 0, 180, 315, 225];
-  for (const distKm of [6.5, 11.5, 17.0, 24.0]) {
-    for (const deg of bearings) {
-      const candidate = advanceCoords(lat, lng, deg, distKm * 1000);
-      if (isValidCandidate(candidate.lat, candidate.lng)) {
-        return candidate;
+  for (let radius = 1; radius <= 5; radius++) {
+    for (const cell of getHexRing(origin.q, origin.r, radius)) {
+      const k = hexKey(cell.q, cell.r);
+      if (occupied.has(k)) continue;
+      const cand = buildWorldHex(cell.q, cell.r);
+      if (isLandCoordinate(cand.centerLat, cand.centerLng)) {
+        return { lat: cand.centerLat, lng: cand.centerLng };
       }
     }
   }
-  return { lat, lng };
+  return { lat: origin.centerLat, lng: origin.centerLng };
 }
 
 function createOwnedJetAt(
@@ -1015,16 +1024,24 @@ function createOwnedJetAt(
 
 function findNearbyVectorLandCoords(lat: number, lng: number): { lat: number; lng: number } | null {
   const map = mapController.getMapInstance();
-  const existing = [...remoteTerritories.values(), ...ownedTerritories.values()];
-  const isClear = (cLat: number, cLng: number): boolean =>
-    existing.every((t) => approxDistanceKm(cLat, cLng, t.centerLat, t.centerLng) >= 6.0);
-  const bearings = [90, 45, 135, 0, 180, 315, 225, 270];
+  const occupied = new Set<string>();
+  for (const t of remoteTerritories.values()) {
+    const a = latLngToHexAxial(t.centerLat, t.centerLng);
+    occupied.add(hexKey(a.q, a.r));
+  }
+  for (const t of ownedTerritories.values()) {
+    const a = latLngToHexAxial(t.centerLat, t.centerLng);
+    occupied.add(hexKey(a.q, a.r));
+  }
 
-  for (const distKm of [1.5, 3.0, 5.5, 9.0, 14.0]) {
-    for (const deg of bearings) {
-      const cand = advanceCoords(lat, lng, deg, distKm * 1000);
-      if (isClear(cand.lat, cand.lng) && isLandLocationForBase(map, cand.lat, cand.lng)) {
-        return cand;
+  const origin = snapToWorldHex(lat, lng);
+  for (let radius = 1; radius <= 4; radius++) {
+    for (const cell of getHexRing(origin.q, origin.r, radius)) {
+      const k = hexKey(cell.q, cell.r);
+      if (occupied.has(k)) continue;
+      const cand = buildWorldHex(cell.q, cell.r);
+      if (isLandLocationForBase(map, cand.centerLat, cand.centerLng)) {
+        return { lat: cand.centerLat, lng: cand.centerLng };
       }
     }
   }
@@ -1054,8 +1071,8 @@ async function establishHomeBase(
   originRegion = { lat, lng, name: label };
   gpsStatus.textContent =
     retryAttempt > 0
-      ? 'Relocating to nearest open airspace…'
-      : 'Mapping natural borders from roads & rivers…';
+      ? 'Relocating to nearest open hex sector…'
+      : 'Locking onto World Hex Grid sector…';
   btnUseGps.disabled = true;
 
   if (retryAttempt === 0 && !autoSpawn && !isLandCoordinate(lat, lng)) {

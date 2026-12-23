@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { snapToWorldHex } from '../src/hexGrid';
 import {
   GameWorldCore,
   TERRITORY_MIN_SEPARATION_KM,
@@ -420,10 +421,11 @@ describe('Stage C.5 — Zero-Friction Active-Zone Spawn & Base Relocation', () =
     expect(territories.has(pilot.terrId)).toBe(false);
     expect(territories.has(newTerrId)).toBe(true);
     const movedJet = jets.get(pilot.jetId)!;
+    const tokyoHex = snapToWorldHex(35.6762, 139.6503);
     expect(movedJet.parentTerritoryId).toBe(newTerrId);
     expect(movedJet.landedTerritoryId).toBe(newTerrId);
-    expect(movedJet.lat).toBeCloseTo(35.6762, 4);
-    expect(movedJet.lng).toBeCloseTo(139.6503, 4);
+    expect(movedJet.lat).toBeCloseTo(tokyoHex.centerLat, 4);
+    expect(movedJet.lng).toBeCloseTo(tokyoHex.centerLng, 4);
 
     // Bystander receives PLAYER_JOINED with replacedTerritoryId so old zone is cleaned up
     const broadcast = bystander.sock.sent.find((m) => m.type === 'PLAYER_JOINED');

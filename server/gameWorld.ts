@@ -11,6 +11,7 @@ import type {
   SuggestedSpawn,
 } from '../src/netProtocol';
 import { isLandCoordinate } from '../src/landMask';
+import { hexKey, latLngToHexAxial, snapToWorldHex } from '../src/hexGrid';
 
 export interface ApproxGeoHint {
   lat: number;
@@ -285,6 +286,8 @@ export class GameWorldCore {
   private readonly territories = new Map<string, NetTerritory>();
   private readonly territoryGrid = new Map<string, Set<string>>();
   private readonly territoryCellKey = new Map<string, string>();
+  private readonly occupiedHexes = new Map<string, string>();
+  private readonly territoryHexKey = new Map<string, string>();
   private readonly activityBuckets = new Map<string, ActivityBucket>();
   private readonly territoryActivityMeta = new Map<string, { key: string; lat: number; lng: number }>();
   private readonly topHotBuckets: string[] = [];
@@ -331,9 +334,22 @@ export class GameWorldCore {
       }
     }
     for (const terr of snap.territories) {
-      this.territories.set(terr.id, terr);
-      this.indexTerritory(terr);
-      this.pendingDisconnectCleanupMs.set(terr.ownerId, now + DISCONNECT_GRACE_MS);
+      const normalized =
+        terr.ring.length === 7
+          ? terr
+          : (() => {
+              const hex = snapToWorldHex(terr.centerLat, terr.centerLng);
+              return {
+                ...terr,
+                centerLat: hex.centerLat,
+                centerLng: hex.centerLng,
+                ring: hex.ring,
+                areaKm2: hex.areaKm2,
+              };
+            })();
+      this.territories.set(normalized.id, normalized);
+      this.indexTerritory(normalized);
+      this.pendingDisconnectCleanupMs.set(normalized.ownerId, now + DISCONNECT_GRACE_MS);
     }
     for (const jet of snap.jets) {
       jet.pitStopTimerSec = null;
@@ -399,6 +415,11 @@ export class GameWorldCore {
     bucket.add(terr.id);
     this.territoryCellKey.set(terr.id, key);
 
+    const { q, r } = latLngToHexAxial(terr.centerLat, terr.centerLng);
+    const hKey = hexKey(q, r);
+    this.territoryHexKey.set(terr.id, hKey);
+    this.occupiedHexes.set(hKey, terr.id);
+
     const actCoords = this.getActivityBucketCoords(terr.centerLat, terr.centerLng);
     const actKey = `${actCoords.latCell},${actCoords.lngCell}`;
     let actBucket = this.activityBuckets.get(actKey);
@@ -438,6 +459,14 @@ export class GameWorldCore {
         if (bucket.size === 0) {
           this.territoryGrid.delete(key);
         }
+      }
+    }
+
+    const hKey = this.territoryHexKey.get(terrId);
+    if (hKey) {
+      this.territoryHexKey.delete(terrId);
+      if (this.occupiedHexes.get(hKey) === terrId) {
+        this.occupiedHexes.delete(hKey);
       }
     }
 
@@ -622,33 +651,14 @@ export class GameWorldCore {
     centerLng: number,
     excludeOwnerId: string
   ): NetTerritory | null {
-    const { latCell, lngCell } = this.getTerritoryCellCoords(centerLat, centerLng);
-    const cosLat = Math.max(0.15, Math.cos((centerLat * Math.PI) / 180));
-    const latStepKm = TERRITORY_GRID_CELL_DEG * 111.32;
-    const lngStepKm = latStepKm * cosLat;
-    const dLat = Math.max(1, Math.ceil(TERRITORY_MIN_SEPARATION_KM / latStepKm));
-    const dLng = Math.min(8, Math.max(1, Math.ceil(TERRITORY_MIN_SEPARATION_KM / lngStepKm)));
-    const totalLngCells = Math.round(360 / TERRITORY_GRID_CELL_DEG);
-
-    for (let dy = -dLat; dy <= dLat; dy++) {
-      for (let dx = -dLng; dx <= dLng; dx++) {
-        // Wrap longitude cell across the ±180° antimeridian
-        let wrappedLngCell = lngCell + dx;
-        if (wrappedLngCell >= totalLngCells / 2) wrappedLngCell -= totalLngCells;
-        if (wrappedLngCell < -totalLngCells / 2) wrappedLngCell += totalLngCells;
-
-        const bucket = this.territoryGrid.get(`${latCell + dy},${wrappedLngCell}`);
-        if (!bucket) continue;
-        for (const terrId of bucket) {
-          const terr = this.territories.get(terrId);
-          if (!terr || terr.ownerId === excludeOwnerId) continue;
-          if (approxDistanceKm(centerLat, centerLng, terr.centerLat, terr.centerLng) < TERRITORY_MIN_SEPARATION_KM) {
-            return terr;
-          }
-        }
-      }
-    }
-    return null;
+    // Authoritative O(1) World Hex Grid cell check: adjacent hexes lock edge-to-edge cleanly,
+    // while two players can never claim the same hex cell.
+    const { q, r } = latLngToHexAxial(centerLat, centerLng);
+    const occupyingId = this.occupiedHexes.get(hexKey(q, r));
+    if (!occupyingId) return null;
+    const terr = this.territories.get(occupyingId);
+    if (!terr || terr.ownerId === excludeOwnerId) return null;
+    return terr;
   }
 
   // ---- Account & Session Management ----
@@ -1272,8 +1282,18 @@ export class GameWorldCore {
         ownedCount === 1;
       if (!existingTerr && !isRelocate && ownedCount > 0) return;
 
+      // Authoritatively snap every new territory to the canonical World Hex Grid cell
+      const snappedHex = existingTerr
+        ? null
+        : snapToWorldHex(msg.territory.centerLat, msg.territory.centerLng);
+
       // Authoritative O(1) offline land check: bases can only be placed on land, never on ocean/sea/major lakes
-      if (!existingTerr && !isLandCoordinate(msg.territory.centerLat, msg.territory.centerLng)) {
+      if (
+        !existingTerr &&
+        snappedHex &&
+        (!isLandCoordinate(msg.territory.centerLat, msg.territory.centerLng) ||
+          !isLandCoordinate(snappedHex.centerLat, snappedHex.centerLng))
+      ) {
         const sock = this.connected.get(userId);
         if (sock) {
           this.sendTo(sock, {
@@ -1285,11 +1305,11 @@ export class GameWorldCore {
         return;
       }
 
-      // Authoritative O(1) spatial overlap check: prevents two simultaneous JOINs from claiming the same zone
-      if (!existingTerr) {
+      // Authoritative O(1) hex-cell overlap check: prevents two simultaneous JOINs from claiming the same hex
+      if (!existingTerr && snappedHex) {
         const conflict = this.findOverlappingTerritory(
-          msg.territory.centerLat,
-          msg.territory.centerLng,
+          snappedHex.centerLat,
+          snappedHex.centerLng,
           account.id
         );
         if (conflict) {
@@ -1329,6 +1349,10 @@ export class GameWorldCore {
         ? { ...existingTerr, ownerCallsign: account.callsign }
         : {
             ...msg.territory,
+            centerLat: snappedHex!.centerLat,
+            centerLng: snappedHex!.centerLng,
+            ring: snappedHex!.ring,
+            areaKm2: snappedHex!.areaKm2,
             name: msg.territory.name.trim().slice(0, 64) || 'Home Base',
             ownerId: account.id,
             ownerCallsign: account.callsign,
@@ -1388,8 +1412,8 @@ export class GameWorldCore {
               typeof j.label === 'string' && j.label.trim()
                 ? j.label.trim().slice(0, 12)
                 : `J${ownedJetsCount + 1}`,
-            lat: j.lat,
-            lng: j.lng,
+            lat: flying ? j.lat : terr.centerLat,
+            lng: flying ? j.lng : terr.centerLng,
             headingDeg: wrapHeadingDeg(j.headingDeg),
             speedKmh,
             turnRateDegPerSec: 0,
