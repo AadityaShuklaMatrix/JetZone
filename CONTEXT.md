@@ -34,7 +34,7 @@
 
 ## Current Project State & Git Status
 - **Branch:** `master` synced with `https://github.com/AadityaShuklaMatrix/JetZone.git`, safe baseline tagged `v0.8-safe-baseline`.
-- **Tactical HUD Redesign:** Overhauled into **Avionics HUD** (Ace Combat 7 / F-35 helmet style: floating phosphor-green `#39FF88` bracketed top modules, floating compass & clock, crisp `0px` monospace telemetry, bracketed action dock & modals) + **Option B Snapped World Hex Grid** bases (`master@8314bc5`); **Category 4 (On-Map Tactical Visuals)** is next.
+- **Tactical HUD Redesign:** Overhauled into **Avionics HUD** (Ace Combat 7 / F-35 helmet style: floating phosphor-green `#39FF88` bracketed top modules, floating compass & clock, crisp `0px` monospace telemetry, bracketed action dock & modals), **Option B Snapped World Hex Grid** bases (`master@8314bc5`), and **Dark-Green Tactical Terrain Map** (`master@31d86d6`, zero-DEM 60 FPS vector re-theme); **Category 4 (On-Map Tactical Visuals)** is next.
 - **Dev server & build:** `npm run dev` at `http://127.0.0.1:5173/`; `npm test` (76 Vitest tests, Vitest 4.1.x synced for Cloudflare `npm@10.9.2 ci`) and `npm run build` pass cleanly; World Hex Grid + Avionics HUD (`master@8314bc5`), Stage C.5 (`master@889c900`), Stage C (`master@e366d60`), and Stage B.5 P2 D1 accounts (`master@32b5fd2`) are live on `jetzone.fun`.
 - **Live `jetzone.fun` Network & D1 Check (`GET /api/net-info`):** Confirmed live with `accountStore: "D1"`, `doColo: "SIN"` (`world-apac-se-v1`), and `edgeColo: "SIN"` (note: some Indian ISPs still occasionally route Free-Tier Anycast via `MRS`, which Priority 4 edge-matched DO routing will address).
 
