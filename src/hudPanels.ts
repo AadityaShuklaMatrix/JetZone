@@ -524,6 +524,10 @@ export class HudPanelsController {
     this.btnGuestSave.classList.toggle('hidden', !visible);
   }
 
+  setMapThemeToggleVisible(visible: boolean): void {
+    this.popToggleMapTheme.classList.toggle('hidden', !visible);
+  }
+
   updateMapThemeButton(theme: 'satellite' | 'tactical'): void {
     this.popToggleMapTheme.textContent =
       theme === 'satellite' ? '🛰 Map: Satellite (Esri)' : '🗺 Map: Tactical Vector';

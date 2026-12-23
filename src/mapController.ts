@@ -23,6 +23,31 @@ export const ESRI_WORLD_IMAGERY_ATTRIBUTION =
 export const MAP_THEME_STORAGE_KEY = 'jetzone.mapTheme';
 
 /**
+ * Internal feature flag for Esri World Imagery satellite basemap + client tile cache.
+ * Kept disabled by default while JetZone uses the dark-green tactical vector map.
+ * To enable later: flip `ENABLE_SATELLITE_MAP_FEATURE` to `true`, or set
+ * `VITE_ENABLE_SATELLITE_MAP=true` in `.env` / Cloudflare build environment variables.
+ */
+export const ENABLE_SATELLITE_MAP_FEATURE = false;
+
+export function isSatelliteMapFeatureEnabled(envValue?: string | boolean): boolean {
+  if (ENABLE_SATELLITE_MAP_FEATURE) return true;
+  const raw =
+    envValue !== undefined
+      ? envValue
+      : typeof import.meta !== 'undefined'
+        ? (import.meta as { env?: Record<string, string | undefined> }).env
+            ?.VITE_ENABLE_SATELLITE_MAP
+        : undefined;
+  if (typeof raw === 'boolean') return raw;
+  if (typeof raw === 'string') {
+    const normalized = raw.trim().toLowerCase();
+    return normalized === '1' || normalized === 'true' || normalized === 'yes';
+  }
+  return false;
+}
+
+/**
  * Builds the Esri World Imagery XYZ raster tile URL.
  * When `VITE_ARCGIS_API_KEY` is provided, appends `?token=<key>` for ArcGIS Location Platform
  * commercial quota tracking; otherwise uses the standard World Imagery MapServer endpoint.
@@ -35,7 +60,8 @@ export function buildEsriImageryTileUrl(apiKey?: string): string {
   return `${base}?token=${encodeURIComponent(trimmed)}`;
 }
 
-export function loadSavedMapTheme(): MapVisualTheme {
+export function loadSavedMapTheme(satelliteEnabled = isSatelliteMapFeatureEnabled()): MapVisualTheme {
+  if (!satelliteEnabled) return 'tactical';
   try {
     const raw = window.localStorage.getItem(MAP_THEME_STORAGE_KEY);
     if (raw === 'tactical' || raw === 'satellite') return raw;
@@ -120,8 +146,10 @@ export class TerrainMapController {
     this.map.on('style.load', () => {
       this.stripHeavyLayers();
       this.applyTacticalTerrainTheme();
-      this.ensureSatelliteLayer();
-      this.applyMapThemeVisibility();
+      if (isSatelliteMapFeatureEnabled()) {
+        this.ensureSatelliteLayer();
+        this.applyMapThemeVisibility();
+      }
       this.ensureTerritoryLayers();
       this.loaded = true;
       if (this.pendingOwnedTerritories.length > 0) {
@@ -639,16 +667,22 @@ export class TerrainMapController {
   }
 
   public setMapTheme(next: MapVisualTheme): void {
-    if (this.mapTheme === next) return;
-    this.mapTheme = next;
-    saveMapTheme(next);
-    if (this.loaded) {
+    const effective: MapVisualTheme =
+      next === 'satellite' && !isSatelliteMapFeatureEnabled() ? 'tactical' : next;
+    if (this.mapTheme === effective) return;
+    this.mapTheme = effective;
+    saveMapTheme(effective);
+    if (this.loaded && isSatelliteMapFeatureEnabled()) {
       this.ensureSatelliteLayer();
       this.applyMapThemeVisibility();
     }
   }
 
   public toggleMapTheme(): MapVisualTheme {
+    if (!isSatelliteMapFeatureEnabled()) {
+      this.mapTheme = 'tactical';
+      return 'tactical';
+    }
     const next: MapVisualTheme = this.mapTheme === 'satellite' ? 'tactical' : 'satellite';
     this.setMapTheme(next);
     return next;

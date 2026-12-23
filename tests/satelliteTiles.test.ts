@@ -3,7 +3,10 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   buildEsriImageryTileUrl,
+  ENABLE_SATELLITE_MAP_FEATURE,
   ESRI_WORLD_IMAGERY_ATTRIBUTION,
+  isSatelliteMapFeatureEnabled,
+  loadSavedMapTheme,
 } from '../src/mapController';
 import {
   isCacheableSatelliteTileUrl,
@@ -11,6 +14,18 @@ import {
 } from '../src/tileCache';
 
 describe('Esri World Imagery & Client Tile Cache', () => {
+  it('keeps the satellite basemap disabled by default and defaults to tactical dark map', () => {
+    expect(ENABLE_SATELLITE_MAP_FEATURE).toBe(false);
+    expect(isSatelliteMapFeatureEnabled(undefined)).toBe(false);
+    expect(isSatelliteMapFeatureEnabled('false')).toBe(false);
+    expect(isSatelliteMapFeatureEnabled('0')).toBe(false);
+    expect(isSatelliteMapFeatureEnabled('true')).toBe(true);
+    expect(isSatelliteMapFeatureEnabled('1')).toBe(true);
+    expect(isSatelliteMapFeatureEnabled(true)).toBe(true);
+    expect(loadSavedMapTheme(false)).toBe('tactical');
+    expect(loadSavedMapTheme(true)).toBe('satellite');
+  });
+
   it('builds the standard Esri World Imagery tile URL without an API key', () => {
     expect(buildEsriImageryTileUrl()).toBe(
       'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'

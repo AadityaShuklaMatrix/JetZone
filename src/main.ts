@@ -1,5 +1,5 @@
 import './style.css';
-import { TerrainMapController } from './mapController';
+import { isSatelliteMapFeatureEnabled, TerrainMapController } from './mapController';
 import { registerTileCacheWorker } from './tileCache';
 import {
   AFTERBURNER_IGNITION_DURATION_SEC,
@@ -356,8 +356,12 @@ const mapController = new TerrainMapController(
   11.8,
   (following) => hud.updateCenterButton(following)
 );
+const satelliteMapEnabled = isSatelliteMapFeatureEnabled();
+hud.setMapThemeToggleVisible(satelliteMapEnabled);
 hud.updateMapThemeButton(mapController.getMapTheme());
-registerTileCacheWorker();
+if (satelliteMapEnabled) {
+  registerTileCacheWorker();
+}
 const flightInput = new FlightInput();
 const overlay = new FlightCanvasOverlay(
   document.getElementById('flight-canvas') as HTMLCanvasElement
