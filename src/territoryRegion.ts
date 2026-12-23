@@ -1,4 +1,5 @@
 import type { Map as MapLibreMap } from 'maplibre-gl';
+import { isLandCoordinate } from './landMask';
 
 export interface TerritoryRegion {
   id: string;
@@ -155,6 +156,54 @@ function polygonAreaKm2(points: [number, number][]): number {
     sum += x1 * y2 - x2 * y1;
   }
   return Math.abs(sum) * 0.5;
+}
+
+const WATER_LAYER_PATTERN = /(water|ocean|sea|lake|bay|lagoon|reservoir)/i;
+
+/**
+ * Checks the live MapLibre vector tiles at (lng, lat) for rendered water fill polygons
+ * (oceans, seas, bays, and large lakes). Fast O(1) single-pixel query.
+ */
+export function isPointOnMapWater(map: MapLibreMap, lng: number, lat: number): boolean {
+  try {
+    const pt = map.project([lng, lat]);
+    const canvas = map.getCanvas();
+    const w = canvas.clientWidth || canvas.width;
+    const h = canvas.clientHeight || canvas.height;
+    if (
+      !Number.isFinite(pt.x) ||
+      !Number.isFinite(pt.y) ||
+      pt.x < 0 ||
+      pt.y < 0 ||
+      pt.x > w ||
+      pt.y > h
+    ) {
+      return false;
+    }
+
+    const features = map.queryRenderedFeatures([pt.x, pt.y]);
+    for (const feat of features) {
+      const layer = feat.layer;
+      if (!layer || layer.type !== 'fill') continue;
+      const id = layer.id ?? '';
+      if (WATER_LAYER_PATTERN.test(id)) {
+        return true;
+      }
+    }
+  } catch {
+    // Style not ready yet — fall back to offline land mask
+  }
+  return false;
+}
+
+/**
+ * Combines the instant O(1) offline Earth land mask with the rendered MapLibre water
+ * polygon check so ocean, sea, and large lake clicks are rejected immediately.
+ */
+export function isLandLocationForBase(map: MapLibreMap, lat: number, lng: number): boolean {
+  if (!isLandCoordinate(lat, lng)) return false;
+  if (isPointOnMapWater(map, lng, lat)) return false;
+  return true;
 }
 
 /**

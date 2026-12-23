@@ -147,7 +147,7 @@ export type ServerMessage =
     }
   | {
       type: 'JOIN_REJECTED';
-      reason: 'overlap' | 'invalid';
+      reason: 'overlap' | 'water' | 'invalid';
       territoryId: string;
       conflictingTerritory?: NetTerritory;
     }

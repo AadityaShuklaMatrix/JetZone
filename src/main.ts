@@ -21,7 +21,12 @@ import {
 } from './flightModel';
 import { FlightInput } from './flightInput';
 import { FlightCanvasOverlay, HitEffect, RenderJetItem, ScreenPoint } from './flightCanvas';
-import { buildMapSnappedTerritory, FALLBACK_REGIONS } from './territoryRegion';
+import {
+  buildMapSnappedTerritory,
+  FALLBACK_REGIONS,
+  isLandLocationForBase,
+} from './territoryRegion';
+import { isLandCoordinate } from './landMask';
 import {
   advanceCoords,
   Bullet,
@@ -93,6 +98,10 @@ interface RecenterAnimation {
 
 const spawnModal = document.getElementById('spawn-modal')!;
 const btnUseGps = document.getElementById('btn-use-gps') as HTMLButtonElement;
+const btnPickOnMap = document.getElementById('btn-pick-on-map') as HTMLButtonElement;
+const mapPickBanner = document.getElementById('map-pick-banner')!;
+const mapPickStatus = document.getElementById('map-pick-status')!;
+const btnCancelMapPick = document.getElementById('btn-cancel-map-pick') as HTMLButtonElement;
 const gpsStatus = document.getElementById('gps-status')!;
 const regionGrid = document.getElementById('region-grid')!;
 const minimapCanvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
@@ -116,6 +125,7 @@ const hitEffects: HitEffect[] = [];
 let originRegion: { lat: number; lng: number; name: string } | null = null;
 let lastRequestedSpawn: { lat: number; lng: number; label: string } | null = null;
 let spawnRetryCount = 0;
+let pickingBaseOnMap = false;
 let respawnCountdownSec = 0;
 let respawningInProgress = false;
 let currentUser: AuthUser | null = null;
@@ -591,6 +601,15 @@ const mp = new MultiplayerClient({
     syncFlightControlsUI();
     syncLeaderboardNow();
 
+    if (msg.reason === 'water') {
+      spawnRetryCount = 0;
+      spawnModal.classList.remove('hidden');
+      btnUseGps.disabled = false;
+      gpsStatus.textContent = 'Bases can only be placed on land — pick a land location.';
+      hud.showToast('Bases can only be placed on land');
+      return;
+    }
+
     if (lastRequestedSpawn && spawnRetryCount < 3) {
       spawnRetryCount += 1;
       hud.showToast('That zone was just claimed — moving to the nearest open spot…');
@@ -893,19 +912,21 @@ function pickNonOverlappingBaseCoords(lat: number, lng: number): { lat: number; 
   const existing = [...remoteTerritories.values(), ...ownedTerritories.values()];
   const isClear = (cLat: number, cLng: number): boolean =>
     existing.every((t) => approxDistanceKm(cLat, cLng, t.centerLat, t.centerLng) >= 6.0);
+  const isValidCandidate = (cLat: number, cLng: number): boolean =>
+    isLandCoordinate(cLat, cLng) && isClear(cLat, cLng);
 
-  if (isClear(lat, lng)) return { lat, lng };
+  if (isValidCandidate(lat, lng)) return { lat, lng };
 
   const bearings = [90, 45, 135, 270, 0, 180, 315, 225];
-  for (const distKm of [6.5, 11.5, 17.0]) {
+  for (const distKm of [6.5, 11.5, 17.0, 24.0]) {
     for (const deg of bearings) {
       const candidate = advanceCoords(lat, lng, deg, distKm * 1000);
-      if (isClear(candidate.lat, candidate.lng)) {
+      if (isValidCandidate(candidate.lat, candidate.lng)) {
         return candidate;
       }
     }
   }
-  return advanceCoords(lat, lng, 90, 7000);
+  return { lat, lng };
 }
 
 function createOwnedJetAt(
@@ -952,6 +973,14 @@ async function establishHomeBase(
       : 'Mapping natural borders from roads & rivers…';
   btnUseGps.disabled = true;
 
+  if (retryAttempt === 0 && !isLandCoordinate(lat, lng)) {
+    btnUseGps.disabled = false;
+    spawnModal.classList.remove('hidden');
+    gpsStatus.textContent = 'Bases can only be placed on land — pick a land location.';
+    hud.showToast('Bases can only be placed on land');
+    return;
+  }
+
   let baseCoords = pickNonOverlappingBaseCoords(lat, lng);
 
   mapController.setFollowing(false);
@@ -964,6 +993,14 @@ async function establishHomeBase(
     baseCoords = refreshedCoords;
     mapController.jumpToLocation(baseCoords.lng, baseCoords.lat, 11.8, 0);
     await mapController.waitUntilIdle(1200);
+  }
+
+  if (!isLandLocationForBase(mapController.getMapInstance(), baseCoords.lat, baseCoords.lng)) {
+    btnUseGps.disabled = false;
+    spawnModal.classList.remove('hidden');
+    gpsStatus.textContent = 'Bases can only be placed on land — pick a land location.';
+    hud.showToast('Bases can only be placed on land');
+    return;
   }
 
   const region = buildMapSnappedTerritory(
@@ -1095,6 +1132,10 @@ function resetToSignedOut(): void {
   respawnOverlay.classList.add('hidden');
   sessionReplacedOverlay.classList.add('hidden');
   spawnModal.classList.add('hidden');
+  pickingBaseOnMap = false;
+  mapPickBanner.classList.add('hidden');
+  mapPickBanner.classList.remove('error');
+  mapCanvas.style.cursor = '';
   hud.setSignOutVisible(false);
   hud.setGuestSaveVisible(false);
   hud.setSignedOutReadout();
@@ -1113,6 +1154,38 @@ for (const region of FALLBACK_REGIONS) {
   });
   regionGrid.appendChild(btn);
 }
+
+function enterMapPickMode(): void {
+  pickingBaseOnMap = true;
+  spawnModal.classList.add('hidden');
+  mapPickBanner.classList.remove('hidden', 'error');
+  mapPickStatus.textContent = 'Click any land location on the map to place your Home Base';
+  mapController.setFollowing(false);
+  if (mapController.getZoom() > 9.5) {
+    const c = mapController.getCenter();
+    mapController.jumpToLocation(c.lng, c.lat, 5.5, 0);
+  }
+  mapCanvas.style.cursor = 'crosshair';
+}
+
+function exitMapPickMode(reopenSpawnModal: boolean): void {
+  pickingBaseOnMap = false;
+  mapPickBanner.classList.add('hidden');
+  mapPickBanner.classList.remove('error');
+  mapCanvas.style.cursor = '';
+  if (reopenSpawnModal && ownedTerritories.size === 0 && currentUser) {
+    spawnModal.classList.remove('hidden');
+    btnUseGps.disabled = false;
+  }
+}
+
+btnPickOnMap.addEventListener('click', () => {
+  enterMapPickMode();
+});
+
+btnCancelMapPick.addEventListener('click', () => {
+  exitMapPickMode(true);
+});
 
 btnUseGps.addEventListener('click', () => {
   if (!navigator.geolocation) {
@@ -1180,6 +1253,10 @@ function findOwnedJetAtScreen(x: number, y: number): LocalJet | null {
 }
 
 function updateCanvasCursor(x: number, y: number): void {
+  if (pickingBaseOnMap) {
+    mapCanvas.style.cursor = 'crosshair';
+    return;
+  }
   if (ownedJets.length === 0) {
     mapCanvas.style.cursor = '';
     return;
@@ -1235,7 +1312,7 @@ mapCanvas.addEventListener(
 );
 
 mapCanvas.addEventListener('pointerup', (e) => {
-  if (e.button !== 0 || !pointerDownPos || ownedJets.length === 0) {
+  if (e.button !== 0 || !pointerDownPos) {
     pointerDownPos = null;
     return;
   }
@@ -1247,6 +1324,20 @@ mapCanvas.addEventListener('pointerup', (e) => {
   const rect = mapCanvas.getBoundingClientRect();
   const x = e.clientX - rect.left;
   const y = e.clientY - rect.top;
+
+  if (pickingBaseOnMap) {
+    const picked = mapController.unproject(x, y);
+    if (!isLandLocationForBase(mapController.getMapInstance(), picked.lat, picked.lng)) {
+      mapPickBanner.classList.add('error');
+      mapPickStatus.textContent = '⚠ Bases can only be placed on land — click a land location';
+      return;
+    }
+    exitMapPickMode(false);
+    void establishHomeBase(picked.lat, picked.lng, 'Custom Base');
+    return;
+  }
+
+  if (ownedJets.length === 0) return;
 
   if (targetingJetId) {
     const now = performance.now();
@@ -1302,7 +1393,9 @@ window.addEventListener('keydown', (e) => {
 
   const key = e.key.toLowerCase();
   const main = getMainLocalJet();
-  if (key === 'escape' && targetingJetId) {
+  if (key === 'escape' && pickingBaseOnMap) {
+    exitMapPickMode(true);
+  } else if (key === 'escape' && targetingJetId) {
     targetingJetId = null;
     mapCanvas.style.cursor = '';
   } else if (

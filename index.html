@@ -86,11 +86,17 @@
         </p>
 
         <button id="btn-use-gps" class="gps-btn">📍 Use My Location (GPS)</button>
+        <button id="btn-pick-on-map" type="button" class="pick-map-btn">🗺 Pick a Spot on the Map</button>
         <div id="gps-status" class="gps-status"></div>
 
         <div class="divider"><span>or choose a starting region</span></div>
         <div id="region-grid" class="region-grid"></div>
       </div>
+    </div>
+
+    <div id="map-pick-banner" class="map-pick-banner hidden" role="status" aria-live="polite">
+      <span id="map-pick-status" class="map-pick-status">Click any land location on the map to place your Home Base</span>
+      <button id="btn-cancel-map-pick" type="button" class="map-pick-cancel">Back</button>
     </div>
 
     <header class="cmd-bar" id="cmd-bar">

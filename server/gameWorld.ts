@@ -9,6 +9,7 @@ import type {
   ServerInfo,
   ServerMessage,
 } from '../src/netProtocol';
+import { isLandCoordinate } from '../src/landMask';
 
 export interface UserAccount {
   id: string;
@@ -981,6 +982,19 @@ export class GameWorldCore {
       }
       // Only allow claiming a new starter territory when the player currently owns 0 territories
       if (!existingTerr && this.countOwnedTerritories(account.id) > 0) return;
+
+      // Authoritative O(1) offline land check: bases can only be placed on land, never on ocean/sea/major lakes
+      if (!existingTerr && !isLandCoordinate(msg.territory.centerLat, msg.territory.centerLng)) {
+        const sock = this.connected.get(userId);
+        if (sock) {
+          this.sendTo(sock, {
+            type: 'JOIN_REJECTED',
+            reason: 'water',
+            territoryId: msg.territory.id,
+          });
+        }
+        return;
+      }
 
       // Authoritative O(1) spatial overlap check: prevents two simultaneous JOINs from claiming the same zone
       if (!existingTerr) {
