@@ -97,6 +97,9 @@ interface RecenterAnimation {
 }
 
 const spawnModal = document.getElementById('spawn-modal')!;
+const spawnModalTitle = document.getElementById('spawn-modal-title')!;
+const spawnModalDesc = document.getElementById('spawn-modal-desc')!;
+const btnKeepBase = document.getElementById('btn-keep-base') as HTMLButtonElement;
 const btnUseGps = document.getElementById('btn-use-gps') as HTMLButtonElement;
 const btnPickOnMap = document.getElementById('btn-pick-on-map') as HTMLButtonElement;
 const mapPickBanner = document.getElementById('map-pick-banner')!;
@@ -123,9 +126,11 @@ const remoteBullets: Bullet[] = [];
 const hitEffects: HitEffect[] = [];
 
 let originRegion: { lat: number; lng: number; name: string } | null = null;
-let lastRequestedSpawn: { lat: number; lng: number; label: string } | null = null;
+let lastRequestedSpawn: { lat: number; lng: number; label: string; relocate?: boolean } | null = null;
 let spawnRetryCount = 0;
 let pickingBaseOnMap = false;
+let relocatingBase = false;
+let pendingUpgradeBasePrompt = false;
 let respawnCountdownSec = 0;
 let respawningInProgress = false;
 let currentUser: AuthUser | null = null;
@@ -270,8 +275,26 @@ const hud = new HudPanelsController({
   },
 });
 
+function openSpawnModal(mode: 'initial' | 'relocate'): void {
+  relocatingBase = mode === 'relocate';
+  if (mode === 'relocate') {
+    spawnModalTitle.textContent = 'CHOOSE YOUR HOME BASE';
+    spawnModalDesc.textContent =
+      'Account saved! Keep your current airspace, or move your home base anywhere on land using GPS or the map.';
+    btnKeepBase.classList.remove('hidden');
+  } else {
+    spawnModalTitle.textContent = 'ESTABLISH HOME TERRITORY';
+    spawnModalDesc.textContent =
+      'Drop your geo-marker to carve a natural ~25 km² home territory along real roads, rivers, and coastlines. Your base and fleet are saved to your account!';
+    btnKeepBase.classList.add('hidden');
+  }
+  btnUseGps.disabled = false;
+  gpsStatus.textContent = '';
+  spawnModal.classList.remove('hidden');
+}
+
 const authModal = new AuthModalController({
-  onAuthenticated: (user) => {
+  onAuthenticated: (user, meta) => {
     const wasSameUserUpgrade = Boolean(
       currentUser && currentUser.id === user.id && currentUser.isGuest && !user.isGuest
     );
@@ -289,6 +312,9 @@ const authModal = new AuthModalController({
       syncOnlineBadge();
       syncLeaderboardNow();
       hud.showToast(`✓ Progress saved to ${user.callsign}!`, true);
+      if (ownedTerritories.size <= 1) {
+        openSpawnModal(ownedTerritories.size === 1 ? 'relocate' : 'initial');
+      }
       return;
     }
 
@@ -296,6 +322,7 @@ const authModal = new AuthModalController({
       resetToSignedOut();
     }
 
+    pendingUpgradeBasePrompt = Boolean(meta?.upgraded);
     currentUser = user;
     hud.setPilotCallsign(user.callsign);
     hud.setSignOutVisible(true);
@@ -575,10 +602,36 @@ const mp = new MultiplayerClient({
         `Welcome back, ${msg.callsign}! Restored ${ownedTerritories.size} zone${ownedTerritories.size === 1 ? '' : 's'} & ${ownedJets.length} jet${ownedJets.length === 1 ? '' : 's'}.`,
         true
       );
+      if (pendingUpgradeBasePrompt) {
+        pendingUpgradeBasePrompt = false;
+        if (ownedTerritories.size <= 1 && !currentUser?.isGuest) {
+          openSpawnModal('relocate');
+        }
+      }
     } else if (ownedTerritories.size === 0 && respawnCountdownSec <= 0) {
-      spawnModal.classList.remove('hidden');
-      btnUseGps.disabled = false;
-      gpsStatus.textContent = '';
+      pendingUpgradeBasePrompt = false;
+      if (currentUser?.isGuest) {
+        // Zero-friction guest entry: auto-spawn on land near active airspace with zero GPS prompt
+        const suggested = msg.suggestedSpawn ?? {
+          lat: FALLBACK_REGIONS[0].lat,
+          lng: FALLBACK_REGIONS[0].lng,
+          name: FALLBACK_REGIONS[0].name,
+          nearActivePlayers: false,
+        };
+        void establishHomeBase(suggested.lat, suggested.lng, suggested.name, 0, false, true).then(
+          (ok) => {
+            if (!ok) return;
+            hud.showToast(
+              suggested.nearActivePlayers
+                ? `✈ Deployed near active airspace (${suggested.name}) — Press Space to take off!`
+                : `✈ Deployed at ${suggested.name} — Press Space to take off!`,
+              true
+            );
+          }
+        );
+      } else {
+        openSpawnModal('initial');
+      }
     }
 
     refreshTerritoryLayers();
@@ -617,7 +670,8 @@ const mp = new MultiplayerClient({
         lastRequestedSpawn.lat,
         lastRequestedSpawn.lng,
         lastRequestedSpawn.label,
-        spawnRetryCount
+        spawnRetryCount,
+        Boolean(lastRequestedSpawn.relocate)
       );
       return;
     }
@@ -630,6 +684,9 @@ const mp = new MultiplayerClient({
   },
   onPlayerJoined: (msg) => {
     serverOnlineCount = msg.onlineCount;
+    if (msg.replacedTerritoryId) {
+      remoteTerritories.delete(msg.replacedTerritoryId);
+    }
     remoteTerritories.set(msg.territory.id, msg.territory);
     for (const j of msg.jets) {
       upsertRemoteJet(j);
@@ -956,14 +1013,42 @@ function createOwnedJetAt(
   return local;
 }
 
+function findNearbyVectorLandCoords(lat: number, lng: number): { lat: number; lng: number } | null {
+  const map = mapController.getMapInstance();
+  const existing = [...remoteTerritories.values(), ...ownedTerritories.values()];
+  const isClear = (cLat: number, cLng: number): boolean =>
+    existing.every((t) => approxDistanceKm(cLat, cLng, t.centerLat, t.centerLng) >= 6.0);
+  const bearings = [90, 45, 135, 0, 180, 315, 225, 270];
+
+  for (const distKm of [1.5, 3.0, 5.5, 9.0, 14.0]) {
+    for (const deg of bearings) {
+      const cand = advanceCoords(lat, lng, deg, distKm * 1000);
+      if (isClear(cand.lat, cand.lng) && isLandLocationForBase(map, cand.lat, cand.lng)) {
+        return cand;
+      }
+    }
+  }
+  return null;
+}
+
+const INLAND_AUTO_FALLBACKS: ReadonlyArray<{ name: string; lat: number; lng: number }> = [
+  { name: 'Hyderabad', lat: 17.385, lng: 78.4867 },
+  { name: 'London', lat: 51.5072, lng: -0.1276 },
+  { name: 'Austin', lat: 30.2672, lng: -97.7431 },
+  { name: 'Tokyo', lat: 35.6762, lng: 139.6503 },
+];
+
 async function establishHomeBase(
   lat: number,
   lng: number,
   label: string,
-  retryAttempt = 0
-): Promise<void> {
+  retryAttempt = 0,
+  relocate = relocatingBase,
+  autoSpawn = false
+): Promise<boolean> {
+  const isRelocating = Boolean(relocate && ownedTerritories.size === 1 && !currentUser?.isGuest);
   if (retryAttempt === 0) {
-    lastRequestedSpawn = { lat, lng, label };
+    lastRequestedSpawn = { lat, lng, label, relocate: isRelocating };
     spawnRetryCount = 0;
   }
   originRegion = { lat, lng, name: label };
@@ -973,12 +1058,12 @@ async function establishHomeBase(
       : 'Mapping natural borders from roads & rivers…';
   btnUseGps.disabled = true;
 
-  if (retryAttempt === 0 && !isLandCoordinate(lat, lng)) {
+  if (retryAttempt === 0 && !autoSpawn && !isLandCoordinate(lat, lng)) {
     btnUseGps.disabled = false;
     spawnModal.classList.remove('hidden');
     gpsStatus.textContent = 'Bases can only be placed on land — pick a land location.';
     hud.showToast('Bases can only be placed on land');
-    return;
+    return false;
   }
 
   let baseCoords = pickNonOverlappingBaseCoords(lat, lng);
@@ -995,12 +1080,23 @@ async function establishHomeBase(
     await mapController.waitUntilIdle(1200);
   }
 
+  // If a coastal city nudge landed in a bay/harbor on high-res vector tiles, nudge onto nearby dry land
   if (!isLandLocationForBase(mapController.getMapInstance(), baseCoords.lat, baseCoords.lng)) {
-    btnUseGps.disabled = false;
-    spawnModal.classList.remove('hidden');
-    gpsStatus.textContent = 'Bases can only be placed on land — pick a land location.';
-    hud.showToast('Bases can only be placed on land');
-    return;
+    const dryLand = findNearbyVectorLandCoords(baseCoords.lat, baseCoords.lng);
+    if (dryLand) {
+      baseCoords = dryLand;
+      mapController.jumpToLocation(baseCoords.lng, baseCoords.lat, 11.8, 0);
+      await mapController.waitUntilIdle(900);
+    } else if (autoSpawn && retryAttempt < INLAND_AUTO_FALLBACKS.length) {
+      const fb = INLAND_AUTO_FALLBACKS[retryAttempt];
+      return establishHomeBase(fb.lat, fb.lng, fb.name, retryAttempt + 1, false, true);
+    } else {
+      btnUseGps.disabled = false;
+      spawnModal.classList.remove('hidden');
+      gpsStatus.textContent = 'Bases can only be placed on land — pick a land location.';
+      hud.showToast('Bases can only be placed on land');
+      return false;
+    }
   }
 
   const region = buildMapSnappedTerritory(
@@ -1027,10 +1123,29 @@ async function establishHomeBase(
   ownedTerritories.set(netTerritory.id, netTerritory);
   refreshTerritoryLayers();
 
-  ownedJets.length = 0;
-  nextLocalJetNum = 1;
-  const firstJet = createOwnedJetAt(netTerritory.centerLat, netTerritory.centerLng, territoryId, 0);
-  mainJetId = firstJet.id;
+  let jetsToSend: Omit<NetJetState, 'ownerId' | 'ownerCallsign'>[];
+  if (isRelocating && ownedJets.length > 0) {
+    for (const local of ownedJets) {
+      local.parentTerritoryId = territoryId;
+      if (!local.jet.flying) {
+        local.jet.lat = netTerritory.centerLat;
+        local.jet.lng = netTerritory.centerLng;
+        local.jet.landedTerritoryId = territoryId;
+      } else if (local.jet.waypoint?.phase === 'landing') {
+        local.jet.waypoint.lat = netTerritory.centerLat;
+        local.jet.waypoint.lng = netTerritory.centerLng;
+        local.jet.landingTargetTerritoryId = territoryId;
+      }
+    }
+    jetsToSend = ownedJets.map((j) => serializeLocalJet(j, 0));
+  } else {
+    ownedJets.length = 0;
+    nextLocalJetNum = 1;
+    const firstJet = createOwnedJetAt(netTerritory.centerLat, netTerritory.centerLng, territoryId, 0);
+    mainJetId = firstJet.id;
+    jetsToSend = [serializeLocalJet(firstJet, 0)];
+  }
+
   cameraBearingDeg = 0;
   mapController.setFollowing(true);
 
@@ -1044,14 +1159,20 @@ async function establishHomeBase(
       areaKm2: netTerritory.areaKm2,
       ring: netTerritory.ring,
     },
-    [serializeLocalJet(firstJet, 0)]
+    jetsToSend,
+    isRelocating
   );
 
+  relocatingBase = false;
   spawnModal.classList.add('hidden');
   respawnOverlay.classList.add('hidden');
   hud.setPilotCallsign(mp.callsign);
   syncFlightControlsUI();
   syncOnlineBadge();
+  if (isRelocating) {
+    hud.showToast(`📍 Home base relocated to ${netTerritory.name}!`, true);
+  }
+  return true;
 }
 
 function handleAddWingman(): void {
@@ -1133,6 +1254,8 @@ function resetToSignedOut(): void {
   sessionReplacedOverlay.classList.add('hidden');
   spawnModal.classList.add('hidden');
   pickingBaseOnMap = false;
+  relocatingBase = false;
+  pendingUpgradeBasePrompt = false;
   mapPickBanner.classList.add('hidden');
   mapPickBanner.classList.remove('error');
   mapCanvas.style.cursor = '';
@@ -1173,11 +1296,17 @@ function exitMapPickMode(reopenSpawnModal: boolean): void {
   mapPickBanner.classList.add('hidden');
   mapPickBanner.classList.remove('error');
   mapCanvas.style.cursor = '';
-  if (reopenSpawnModal && ownedTerritories.size === 0 && currentUser) {
+  if (reopenSpawnModal && (ownedTerritories.size === 0 || relocatingBase) && currentUser) {
     spawnModal.classList.remove('hidden');
     btnUseGps.disabled = false;
   }
 }
+
+btnKeepBase.addEventListener('click', () => {
+  relocatingBase = false;
+  spawnModal.classList.add('hidden');
+  hud.showToast('✓ Keeping your current home base', true);
+});
 
 btnPickOnMap.addEventListener('click', () => {
   enterMapPickMode();

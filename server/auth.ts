@@ -571,6 +571,7 @@ export async function handleAuthRequest(
 
     const email = normalizeEmail(profile.email);
     const googleSub = profile.sub ?? null;
+    let promotedFromGuest = false;
     let account = googleSub ? await store.findAccountByGoogleSub(googleSub) : null;
     if (!account) {
       const existingByEmail = await store.findAccountByEmail(email);
@@ -592,6 +593,7 @@ export async function handleAuthRequest(
             authProvider: 'google',
           });
           if (account) {
+            promotedFromGuest = true;
             await store.deleteSession(existingGuest.tokenHash);
           }
         }
@@ -615,7 +617,8 @@ export async function handleAuthRequest(
     const tokenHash = await sha256Hex(rawToken);
     await store.createSession(tokenHash, account.id, Date.now() + SESSION_TTL_MS);
 
-    const headers = new Headers({ Location: `${origin}/` });
+    const redirectUrl = promotedFromGuest ? `${origin}/?upgraded=1` : `${origin}/`;
+    const headers = new Headers({ Location: redirectUrl });
     headers.append('Set-Cookie', buildSessionCookie(rawToken, isHttps));
     headers.append('Set-Cookie', buildClearOAuthStateCookie(isHttps));
     return new Response(null, { status: 302, headers });

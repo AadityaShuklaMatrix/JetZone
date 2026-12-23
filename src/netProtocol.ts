@@ -102,6 +102,8 @@ export type ClientMessage =
       callsign: string;
       territory: Omit<NetTerritory, 'ownerId' | 'ownerCallsign'>;
       jets: Omit<NetJetState, 'ownerId' | 'ownerCallsign'>[];
+      /** Registered users with a single starter base may relocate it to a new land spot */
+      relocate?: boolean;
     }
   | {
       type: 'JET_UPDATE';
@@ -131,6 +133,13 @@ export interface ServerInfo {
   locationHint: string;
 }
 
+export interface SuggestedSpawn {
+  lat: number;
+  lng: number;
+  name: string;
+  nearActivePlayers: boolean;
+}
+
 export type ServerMessage =
   | {
       type: 'WELCOME';
@@ -140,6 +149,7 @@ export type ServerMessage =
       serverTimeMs: number;
       onlineCount: number;
       serverInfo?: ServerInfo;
+      suggestedSpawn?: SuggestedSpawn;
       ownTerritories: NetTerritory[];
       ownJets: NetJetState[];
       territories: NetTerritory[];
@@ -158,6 +168,7 @@ export type ServerMessage =
       onlineCount: number;
       territory: NetTerritory;
       jets: NetJetState[];
+      replacedTerritoryId?: string;
     }
   | {
       type: 'JET_STATE';

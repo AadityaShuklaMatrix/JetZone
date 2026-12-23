@@ -8,8 +8,16 @@ import type {
   NetTerritoryCapturedEvent,
   ServerInfo,
   ServerMessage,
+  SuggestedSpawn,
 } from '../src/netProtocol';
 import { isLandCoordinate } from '../src/landMask';
+
+export interface ApproxGeoHint {
+  lat: number;
+  lng: number;
+  city?: string;
+  country?: string;
+}
 
 export interface UserAccount {
   id: string;
@@ -103,6 +111,27 @@ export const GUEST_IDLE_TTL_MS = 30 * 60 * 1000; // 30 minutes offline before gu
 const GUEST_PRUNE_INTERVAL_MS = 60_000;
 export const TERRITORY_MIN_SEPARATION_KM = 6.0;
 const TERRITORY_GRID_CELL_DEG = 0.1; // ~11.1 km latitude cell for O(1) spatial overlap checks
+const ACTIVITY_BUCKET_DEG = 0.5; // ~55 km coarse activity cell for O(1) active-zone guest spawns
+const MAX_HOT_BUCKETS = 16; // Bounded top-K active buckets so 100k players stay O(1)
+
+const DEFAULT_LAND_HUBS: ReadonlyArray<{ name: string; lat: number; lng: number }> = [
+  { name: 'San Francisco', lat: 37.7749, lng: -122.4194 },
+  { name: 'New York', lat: 40.7128, lng: -74.006 },
+  { name: 'London', lat: 51.5072, lng: -0.1276 },
+  { name: 'Hyderabad', lat: 17.385, lng: 78.4867 },
+  { name: 'Tokyo', lat: 35.6762, lng: 139.6503 },
+  { name: 'Sydney', lat: -33.8688, lng: 151.2093 },
+];
+
+interface ActivityBucket {
+  key: string;
+  latCell: number;
+  lngCell: number;
+  count: number;
+  latSum: number;
+  lngSum: number;
+  sampleName: string;
+}
 
 interface ServerJetAmmo {
   ammo: number;
@@ -256,6 +285,10 @@ export class GameWorldCore {
   private readonly territories = new Map<string, NetTerritory>();
   private readonly territoryGrid = new Map<string, Set<string>>();
   private readonly territoryCellKey = new Map<string, string>();
+  private readonly activityBuckets = new Map<string, ActivityBucket>();
+  private readonly territoryActivityMeta = new Map<string, { key: string; lat: number; lng: number }>();
+  private readonly topHotBuckets: string[] = [];
+  private spawnSeedSeq = 0;
   private readonly jets = new Map<string, NetJetState>();
   private readonly connected = new Map<string, ClientSocket>();
   private readonly socketRateLimits = new Map<string, SocketRateLimitState>();
@@ -319,6 +352,41 @@ export class GameWorldCore {
     };
   }
 
+  private getActivityBucketCoords(lat: number, lng: number): { latCell: number; lngCell: number } {
+    return {
+      latCell: Math.floor(lat / ACTIVITY_BUCKET_DEG),
+      lngCell: Math.floor(lng / ACTIVITY_BUCKET_DEG),
+    };
+  }
+
+  private updateHotBuckets(bucketKey: string): void {
+    const existingIdx = this.topHotBuckets.indexOf(bucketKey);
+    const bucket = this.activityBuckets.get(bucketKey);
+    if (!bucket || bucket.count <= 0) {
+      if (existingIdx >= 0) {
+        this.topHotBuckets.splice(existingIdx, 1);
+      }
+      return;
+    }
+
+    if (existingIdx >= 0) {
+      this.topHotBuckets.splice(existingIdx, 1);
+    }
+
+    let insertAt = this.topHotBuckets.length;
+    for (let i = 0; i < this.topHotBuckets.length; i++) {
+      const other = this.activityBuckets.get(this.topHotBuckets[i]);
+      if (!other || bucket.count > other.count) {
+        insertAt = i;
+        break;
+      }
+    }
+    this.topHotBuckets.splice(insertAt, 0, bucketKey);
+    if (this.topHotBuckets.length > MAX_HOT_BUCKETS) {
+      this.topHotBuckets.length = MAX_HOT_BUCKETS;
+    }
+  }
+
   private indexTerritory(terr: NetTerritory): void {
     this.unindexTerritory(terr.id);
     const { latCell, lngCell } = this.getTerritoryCellCoords(terr.centerLat, terr.centerLng);
@@ -330,18 +398,223 @@ export class GameWorldCore {
     }
     bucket.add(terr.id);
     this.territoryCellKey.set(terr.id, key);
+
+    const actCoords = this.getActivityBucketCoords(terr.centerLat, terr.centerLng);
+    const actKey = `${actCoords.latCell},${actCoords.lngCell}`;
+    let actBucket = this.activityBuckets.get(actKey);
+    if (!actBucket) {
+      actBucket = {
+        key: actKey,
+        latCell: actCoords.latCell,
+        lngCell: actCoords.lngCell,
+        count: 0,
+        latSum: 0,
+        lngSum: 0,
+        sampleName: terr.name,
+      };
+      this.activityBuckets.set(actKey, actBucket);
+    }
+    actBucket.count += 1;
+    actBucket.latSum += terr.centerLat;
+    actBucket.lngSum += terr.centerLng;
+    if (terr.name) {
+      actBucket.sampleName = terr.name;
+    }
+    this.territoryActivityMeta.set(terr.id, {
+      key: actKey,
+      lat: terr.centerLat,
+      lng: terr.centerLng,
+    });
+    this.updateHotBuckets(actKey);
   }
 
   private unindexTerritory(terrId: string): void {
     const key = this.territoryCellKey.get(terrId);
-    if (!key) return;
-    this.territoryCellKey.delete(terrId);
-    const bucket = this.territoryGrid.get(key);
-    if (!bucket) return;
-    bucket.delete(terrId);
-    if (bucket.size === 0) {
-      this.territoryGrid.delete(key);
+    if (key) {
+      this.territoryCellKey.delete(terrId);
+      const bucket = this.territoryGrid.get(key);
+      if (bucket) {
+        bucket.delete(terrId);
+        if (bucket.size === 0) {
+          this.territoryGrid.delete(key);
+        }
+      }
     }
+
+    const actMeta = this.territoryActivityMeta.get(terrId);
+    if (actMeta) {
+      this.territoryActivityMeta.delete(terrId);
+      const actBucket = this.activityBuckets.get(actMeta.key);
+      if (actBucket) {
+        actBucket.count -= 1;
+        actBucket.latSum -= actMeta.lat;
+        actBucket.lngSum -= actMeta.lng;
+        if (actBucket.count <= 0) {
+          this.activityBuckets.delete(actMeta.key);
+        }
+        this.updateHotBuckets(actMeta.key);
+      }
+    }
+  }
+
+  private findOpenLandSpotNear(
+    anchorLat: number,
+    anchorLng: number,
+    userId: string,
+    preferPerimeter: boolean
+  ): { lat: number; lng: number } | null {
+    const seed = this.spawnSeedSeq++;
+    const ringsKm = preferPerimeter ? [10, 14, 18, 22, 26, 32] : [0, 8, 14, 20, 28, 36];
+    const baseAngle = (seed % 8) * 45;
+    for (const distKm of ringsKm) {
+      if (distKm === 0) {
+        if (
+          isLandCoordinate(anchorLat, anchorLng) &&
+          !this.findOverlappingTerritory(anchorLat, anchorLng, userId)
+        ) {
+          return { lat: anchorLat, lng: anchorLng };
+        }
+        continue;
+      }
+      for (let i = 0; i < 8; i++) {
+        const bearing = (baseAngle + i * 45) % 360;
+        const candidate = advanceCoords(anchorLat, anchorLng, bearing, distKm * 1000);
+        if (
+          isLandCoordinate(candidate.lat, candidate.lng) &&
+          !this.findOverlappingTerritory(candidate.lat, candidate.lng, userId)
+        ) {
+          return candidate;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * O(1) active-zone land spawn picker for zero-friction guest play.
+   * 1) Checks the 5x5 (~140 km) activity neighborhood around coarse edge geo.
+   * 2) Falls back to the bounded top-16 hot buckets globally (preferring closest active zone).
+   * 3) If the world is quiet, spawns on land near coarse edge geo or the closest default hub.
+   * Every returned coordinate passes both the offline land mask and the 6 km overlap guard.
+   */
+  public suggestGuestSpawn(userId: string, approxGeo?: ApproxGeoHint): SuggestedSpawn {
+    const hasGeo = Boolean(approxGeo && isValidCoord(approxGeo.lat, approxGeo.lng));
+
+    // 1) Look for active gameplay near the guest's approximate region (5x5 O(1) bucket lookups)
+    if (hasGeo && approxGeo) {
+      const { latCell, lngCell } = this.getActivityBucketCoords(approxGeo.lat, approxGeo.lng);
+      const totalLngBuckets = Math.round(360 / ACTIVITY_BUCKET_DEG);
+      let bestLocal: ActivityBucket | null = null;
+      let bestLocalDist = Infinity;
+
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const wrappedLng =
+            ((((lngCell + dx + totalLngBuckets / 2) % totalLngBuckets) + totalLngBuckets) %
+              totalLngBuckets) -
+            totalLngBuckets / 2;
+          const b = this.activityBuckets.get(`${latCell + dy},${wrappedLng}`);
+          if (!b || b.count <= 0) continue;
+          const cLat = b.latSum / b.count;
+          const cLng = b.lngSum / b.count;
+          const dist = approxDistanceKm(approxGeo.lat, approxGeo.lng, cLat, cLng);
+          if (
+            !bestLocal ||
+            b.count > bestLocal.count ||
+            (b.count === bestLocal.count && dist < bestLocalDist)
+          ) {
+            bestLocal = b;
+            bestLocalDist = dist;
+          }
+        }
+      }
+
+      if (bestLocal) {
+        const cLat = bestLocal.latSum / bestLocal.count;
+        const cLng = bestLocal.lngSum / bestLocal.count;
+        const spot = this.findOpenLandSpotNear(cLat, cLng, userId, true);
+        if (spot) {
+          return {
+            lat: spot.lat,
+            lng: spot.lng,
+            name: bestLocal.sampleName || approxGeo.city || 'Active Airspace',
+            nearActivePlayers: true,
+          };
+        }
+      }
+    }
+
+    // 2) Check bounded top-K hot buckets globally (O(MAX_HOT_BUCKETS) = O(1))
+    let bestGlobal: ActivityBucket | null = null;
+    let bestGlobalScore = -Infinity;
+    for (const key of this.topHotBuckets) {
+      const b = this.activityBuckets.get(key);
+      if (!b || b.count <= 0) continue;
+      if (!hasGeo || !approxGeo) {
+        bestGlobal = b;
+        break;
+      }
+      const cLat = b.latSum / b.count;
+      const cLng = b.lngSum / b.count;
+      const distKm = approxDistanceKm(approxGeo.lat, approxGeo.lng, cLat, cLng);
+      // Prefer nearby active zones while still favoring busier hotspots
+      const score = b.count * 250 - distKm * 0.2;
+      if (score > bestGlobalScore) {
+        bestGlobalScore = score;
+        bestGlobal = b;
+      }
+    }
+
+    if (bestGlobal) {
+      const cLat = bestGlobal.latSum / bestGlobal.count;
+      const cLng = bestGlobal.lngSum / bestGlobal.count;
+      const spot = this.findOpenLandSpotNear(cLat, cLng, userId, true);
+      if (spot) {
+        return {
+          lat: spot.lat,
+          lng: spot.lng,
+          name: bestGlobal.sampleName || 'Active Airspace',
+          nearActivePlayers: true,
+        };
+      }
+    }
+
+    // 3) Quiet world: try coarse edge geo on land first
+    if (hasGeo && approxGeo) {
+      const spot = this.findOpenLandSpotNear(approxGeo.lat, approxGeo.lng, userId, false);
+      if (spot) {
+        return {
+          lat: spot.lat,
+          lng: spot.lng,
+          name: approxGeo.city?.trim().slice(0, 48) || 'Regional Airspace',
+          nearActivePlayers: false,
+        };
+      }
+    }
+
+    // 4) Fallback to the closest lively default land hub
+    let chosenHub = DEFAULT_LAND_HUBS[0];
+    if (hasGeo && approxGeo) {
+      let bestDist = Infinity;
+      for (const hub of DEFAULT_LAND_HUBS) {
+        const d = approxDistanceKm(approxGeo.lat, approxGeo.lng, hub.lat, hub.lng);
+        if (d < bestDist) {
+          bestDist = d;
+          chosenHub = hub;
+        }
+      }
+    }
+    const hubSpot =
+      this.findOpenLandSpotNear(chosenHub.lat, chosenHub.lng, userId, false) ?? {
+        lat: chosenHub.lat,
+        lng: chosenHub.lng,
+      };
+    return {
+      lat: hubSpot.lat,
+      lng: hubSpot.lng,
+      name: chosenHub.name,
+      nearActivePlayers: false,
+    };
   }
 
   private findOverlappingTerritory(
@@ -689,7 +962,12 @@ export class GameWorldCore {
     }
   }
 
-  public handleConnect(userId: string, socket: ClientSocket, serverInfo?: ServerInfo): void {
+  public handleConnect(
+    userId: string,
+    socket: ClientSocket,
+    serverInfo?: ServerInfo,
+    approxGeo?: ApproxGeoHint
+  ): void {
     const account = this.accounts.get(userId);
     if (!account) {
       socket.close?.(4001, 'Unauthorized');
@@ -735,6 +1013,9 @@ export class GameWorldCore {
       }
     }
 
+    const suggestedSpawn =
+      ownTerritories.length === 0 ? this.suggestGuestSpawn(userId, approxGeo) : undefined;
+
     this.sendTo(socket, {
       type: 'WELCOME',
       playerId: account.id,
@@ -743,6 +1024,7 @@ export class GameWorldCore {
       serverTimeMs: Date.now(),
       onlineCount: this.connected.size,
       ...(serverInfo ? { serverInfo } : {}),
+      ...(suggestedSpawn ? { suggestedSpawn } : {}),
       ownTerritories,
       ownJets,
       territories: otherTerritories,
@@ -980,8 +1262,15 @@ export class GameWorldCore {
         }
         return;
       }
-      // Only allow claiming a new starter territory when the player currently owns 0 territories
-      if (!existingTerr && this.countOwnedTerritories(account.id) > 0) return;
+      // Allow registered users with a single starter base to relocate it cleanly;
+      // otherwise only allow claiming a new starter territory when owning 0 territories.
+      const ownedCount = this.countOwnedTerritories(account.id);
+      const isRelocate =
+        Boolean(msg.relocate) &&
+        !existingTerr &&
+        account.authProvider !== 'guest' &&
+        ownedCount === 1;
+      if (!existingTerr && !isRelocate && ownedCount > 0) return;
 
       // Authoritative O(1) offline land check: bases can only be placed on land, never on ocean/sea/major lakes
       if (!existingTerr && !isLandCoordinate(msg.territory.centerLat, msg.territory.centerLng)) {
@@ -1017,6 +1306,19 @@ export class GameWorldCore {
         }
       }
 
+      let replacedTerritoryId: string | undefined;
+      if (isRelocate) {
+        for (const oldTerr of this.territories.values()) {
+          if (oldTerr.ownerId === account.id) {
+            replacedTerritoryId = oldTerr.id;
+            this.territories.delete(oldTerr.id);
+            this.unindexTerritory(oldTerr.id);
+            this.persistence.deleteTerritory(oldTerr.id);
+            break;
+          }
+        }
+      }
+
       const nextCallsign = sanitizeJetCallsign(msg.callsign, account.callsign);
       if (nextCallsign !== account.callsign) {
         account.callsign = nextCallsign;
@@ -1036,50 +1338,76 @@ export class GameWorldCore {
       this.persistence.saveTerritory(terr);
 
       const joinedJets: NetJetState[] = [];
-      let ownedJetsCount = this.countOwnedJets(account.id);
-      for (const j of msg.jets.slice(0, MAX_OWNED_JETS)) {
-        if (!j || typeof j.id !== 'string' || j.id.length === 0 || j.id.length > 96) continue;
-        if (!isValidCoord(j.lat, j.lng) || !isFiniteNum(j.headingDeg)) continue;
-
-        const existing = this.jets.get(j.id);
-        if (existing) {
-          if (existing.ownerId === account.id) {
-            // Never overwrite an already-persisted jet with a stale JOIN replay
-            joinedJets.push(existing);
+      if (isRelocate) {
+        for (const existingJet of this.jets.values()) {
+          if (existingJet.ownerId !== account.id) continue;
+          existingJet.parentTerritoryId = terr.id;
+          existingJet.ownerCallsign = account.callsign;
+          if (!existingJet.flying) {
+            existingJet.lat = terr.centerLat;
+            existingJet.lng = terr.centerLng;
+            existingJet.landedTerritoryId = terr.id;
+          } else if (existingJet.waypoint?.phase === 'landing') {
+            existingJet.waypoint = {
+              ...existingJet.waypoint,
+              lat: terr.centerLat,
+              lng: terr.centerLng,
+            };
           }
-          continue;
+          existingJet.timestampMs = now;
+          this.persistence.saveJet(existingJet);
+          joinedJets.push(existingJet);
         }
-        if (ownedJetsCount >= MAX_OWNED_JETS) break;
+      } else {
+        let ownedJetsCount = this.countOwnedJets(account.id);
+        for (const j of msg.jets.slice(0, MAX_OWNED_JETS)) {
+          if (!j || typeof j.id !== 'string' || j.id.length === 0 || j.id.length > 96) continue;
+          if (!isValidCoord(j.lat, j.lng) || !isFiniteNum(j.headingDeg)) continue;
 
-        const flying = Boolean(j.flying);
-        const speedKmh = flying && isFiniteNum(j.speedKmh)
-          ? Math.max(0, Math.min(MAX_JET_SPEED_KMH, j.speedKmh))
-          : 0;
-        const stamped: NetJetState = {
-          id: j.id,
-          ownerId: account.id,
-          ownerCallsign: account.callsign,
-          parentTerritoryId: terr.id,
-          label: typeof j.label === 'string' && j.label.trim() ? j.label.trim().slice(0, 12) : `J${ownedJetsCount + 1}`,
-          lat: j.lat,
-          lng: j.lng,
-          headingDeg: wrapHeadingDeg(j.headingDeg),
-          speedKmh,
-          turnRateDegPerSec: 0,
-          flying,
-          landedTerritoryId: flying ? null : terr.id,
-          pitStopTimerSec: null,
-          hp: 100,
-          maxHp: 100,
-          boostPhase: 'ready',
-          boostTimerSec: 15,
-          waypoint: null,
-          timestampMs: now,
-        };
-        this.jets.set(stamped.id, stamped);
-        this.persistence.saveJet(stamped);
-        joinedJets.push(stamped);
-        ownedJetsCount++;
+          const existing = this.jets.get(j.id);
+          if (existing) {
+            if (existing.ownerId === account.id) {
+              // Never overwrite an already-persisted jet with a stale JOIN replay
+              joinedJets.push(existing);
+            }
+            continue;
+          }
+          if (ownedJetsCount >= MAX_OWNED_JETS) break;
+
+          const flying = Boolean(j.flying);
+          const speedKmh =
+            flying && isFiniteNum(j.speedKmh)
+              ? Math.max(0, Math.min(MAX_JET_SPEED_KMH, j.speedKmh))
+              : 0;
+          const stamped: NetJetState = {
+            id: j.id,
+            ownerId: account.id,
+            ownerCallsign: account.callsign,
+            parentTerritoryId: terr.id,
+            label:
+              typeof j.label === 'string' && j.label.trim()
+                ? j.label.trim().slice(0, 12)
+                : `J${ownedJetsCount + 1}`,
+            lat: j.lat,
+            lng: j.lng,
+            headingDeg: wrapHeadingDeg(j.headingDeg),
+            speedKmh,
+            turnRateDegPerSec: 0,
+            flying,
+            landedTerritoryId: flying ? null : terr.id,
+            pitStopTimerSec: null,
+            hp: 100,
+            maxHp: 100,
+            boostPhase: 'ready',
+            boostTimerSec: 15,
+            waypoint: null,
+            timestampMs: now,
+          };
+          this.jets.set(stamped.id, stamped);
+          this.persistence.saveJet(stamped);
+          joinedJets.push(stamped);
+          ownedJetsCount++;
+        }
       }
       account.nextJetSeq = Math.max(account.nextJetSeq, joinedJets.length + 1);
       this.persistence.saveAccount(account);
@@ -1091,6 +1419,7 @@ export class GameWorldCore {
         onlineCount: this.connected.size,
         territory: terr,
         jets: joinedJets,
+        ...(replacedTerritoryId ? { replacedTerritoryId } : {}),
       });
     } else if (msg.type === 'JET_UPDATE') {
       const j = msg.jet;

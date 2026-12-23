@@ -2262,3 +2262,146 @@ textarea {
 .session-replaced-card .respawn-title {
   color: #7dd3fc;
 }
+
+/* Stage C.5: Zero-Friction Click-to-Play Welcome & Base Relocation */
+.welcome-view {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 8px 4px 4px;
+}
+
+.welcome-hero {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.welcome-logo-icon {
+  width: 30px;
+  height: 30px;
+  color: #38bdf8;
+  filter: drop-shadow(0 0 10px rgba(56, 189, 248, 0.55));
+}
+
+.welcome-brand {
+  font-size: 28px;
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: 0.06em;
+  color: #f8fafc;
+}
+
+.welcome-tagline {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #cbd5e1;
+  margin-bottom: 20px;
+  max-width: 300px;
+}
+
+.click-to-play-btn {
+  width: 100%;
+  padding: 15px 18px;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #052e16;
+  background: linear-gradient(135deg, #4ade80, #10b981);
+  border: 1px solid rgba(167, 243, 208, 0.8);
+  border-radius: 12px;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgba(16, 185, 129, 0.38);
+  transition: transform 0.08s ease, filter 0.15s ease, box-shadow 0.15s ease;
+}
+
+.click-to-play-btn:hover {
+  filter: brightness(1.07);
+  box-shadow: 0 12px 32px rgba(16, 185, 129, 0.5);
+}
+
+.click-to-play-btn:active {
+  transform: scale(0.98);
+}
+
+.click-to-play-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.welcome-account-row {
+  margin-top: 18px;
+  padding-top: 14px;
+  width: 100%;
+  border-top: 1px solid rgba(148, 163, 184, 0.18);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #cbd5e1;
+  flex-wrap: wrap;
+}
+
+.welcome-account-row .welcome-link-btn {
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(125, 211, 252, 0.35);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #bae6fd;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.welcome-account-row .welcome-link-btn:hover {
+  background: rgba(56, 189, 248, 0.28);
+  border-color: rgba(186, 230, 253, 0.75);
+  color: #ffffff;
+}
+
+.welcome-sep {
+  color: #475569;
+}
+
+.auth-back-btn {
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 7px;
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #cbd5e1;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease;
+}
+
+.auth-back-btn:hover {
+  color: #ffffff;
+  border-color: rgba(125, 211, 252, 0.6);
+}
+
+.keep-base-btn {
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 11px 14px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #052e16;
+  background: linear-gradient(135deg, #4ade80, #10b981);
+  border: 1px solid rgba(167, 243, 208, 0.7);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: transform 0.08s ease, filter 0.15s ease;
+}
+
+.keep-base-btn:hover {
+  filter: brightness(1.06);
+}
+
+.keep-base-btn:active {
+  transform: scale(0.98);
+}

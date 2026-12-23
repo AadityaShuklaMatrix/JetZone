@@ -214,13 +214,15 @@ export class MultiplayerClient {
   public sendJoin(
     callsign: string,
     territory: Omit<NetTerritory, 'ownerId' | 'ownerCallsign'>,
-    jets: Omit<NetJetState, 'ownerId' | 'ownerCallsign'>[]
+    jets: Omit<NetJetState, 'ownerId' | 'ownerCallsign'>[],
+    relocate = false
   ): void {
     const payload: Extract<ClientMessage, { type: 'JOIN' }> = {
       type: 'JOIN',
       callsign,
       territory,
       jets,
+      ...(relocate ? { relocate: true } : {}),
     };
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.pendingJoinPayload = null;

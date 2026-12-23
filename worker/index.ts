@@ -7,6 +7,7 @@ import {
   type AuthEnv,
 } from '../server/auth';
 import {
+  ApproxGeoHint,
   ClientSocket,
   GameWorldCore,
   PersistedWorldSnapshot,
@@ -476,13 +477,24 @@ export class GameWorld extends DurableObject<Env> {
         doName: DO_WORLD_NAME,
         locationHint: DO_LOCATION_HINT,
       };
+      const rawLat = Number(request.headers.get('x-edge-lat'));
+      const rawLng = Number(request.headers.get('x-edge-lng'));
+      const approxGeo: ApproxGeoHint | undefined =
+        Number.isFinite(rawLat) && Number.isFinite(rawLng) && (rawLat !== 0 || rawLng !== 0)
+          ? {
+              lat: rawLat,
+              lng: rawLng,
+              city: request.headers.get('x-edge-city') || undefined,
+              country: request.headers.get('x-edge-country') || undefined,
+            }
+          : undefined;
 
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       const socketId = `do-${Date.now()}-${this.nextSocketSeq++}`;
 
       this.ctx.acceptWebSocket(server, [wsUserId, socketId, wsCallsign, wsProvider]);
-      this.world.handleConnect(wsUserId, this.makeSocketAdapter(server, socketId), serverInfo);
+      this.world.handleConnect(wsUserId, this.makeSocketAdapter(server, socketId), serverInfo, approxGeo);
       await this.syncSimulationLoop();
 
       return new Response(null, { status: 101, webSocket: client });
@@ -536,8 +548,36 @@ export default {
     if (url.pathname === '/ws' || url.pathname.startsWith('/api/')) {
       const id = env.GAME_WORLD.idFromName(DO_WORLD_NAME);
       const stub = env.GAME_WORLD.get(id, { locationHint: DO_LOCATION_HINT });
-      const cf = (request as Request & { cf?: { colo?: string } }).cf;
+      const cf = (
+        request as Request & {
+          cf?: {
+            colo?: string;
+            latitude?: string | number;
+            longitude?: string | number;
+            city?: string;
+            country?: string;
+          };
+        }
+      ).cf;
       const edgeColo = typeof cf?.colo === 'string' && cf.colo ? cf.colo : 'UNKNOWN';
+      const attachEdgeGeoHeaders = (headers: Headers): void => {
+        headers.delete('x-edge-lat');
+        headers.delete('x-edge-lng');
+        headers.delete('x-edge-city');
+        headers.delete('x-edge-country');
+        const lat = Number(cf?.latitude);
+        const lng = Number(cf?.longitude);
+        if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
+          headers.set('x-edge-lat', String(lat));
+          headers.set('x-edge-lng', String(lng));
+          if (typeof cf?.city === 'string' && cf.city) {
+            headers.set('x-edge-city', cf.city.slice(0, 64));
+          }
+          if (typeof cf?.country === 'string' && cf.country) {
+            headers.set('x-edge-country', cf.country.slice(0, 8));
+          }
+        }
+      };
 
       if (url.pathname === '/api/net-info' && request.method === 'GET') {
         const startedMs = Date.now();
@@ -595,6 +635,7 @@ export default {
           }
           const headers = new Headers(request.headers);
           headers.set('x-edge-colo', edgeColo);
+          attachEdgeGeoHeaders(headers);
           headers.set(
             INTERNAL_AUTH_HEADER,
             JSON.stringify({
@@ -617,6 +658,7 @@ export default {
         const headers = new Headers(request.headers);
         headers.delete(INTERNAL_AUTH_HEADER);
         headers.set('x-edge-colo', edgeColo);
+        attachEdgeGeoHeaders(headers);
         return stub.fetch(new Request(request, { headers }));
       }
 

@@ -18,73 +18,94 @@
     <div id="map"></div>
     <canvas id="flight-canvas"></canvas>
 
-    <!-- Pilot Account Sign-In / Sign-Up Overlay -->
+    <!-- Welcome ("Click to Play") & Pilot Account Overlay -->
     <div id="auth-modal" class="spawn-modal">
       <div class="spawn-card auth-card">
-        <div class="auth-header-row">
-          <div id="auth-modal-title" class="spawn-title">JETZONE PILOT ACCESS</div>
-          <button id="btn-auth-close" type="button" class="auth-close-btn hidden" title="Return to flight" aria-label="Close">✕</button>
-        </div>
-        <p id="auth-modal-desc" class="spawn-desc">
-          Fly right away as a guest, or sign in to save your territories and fleet across sessions.
-        </p>
-
-        <div id="guest-entry-wrap" class="guest-entry-wrap">
-          <button id="btn-guest-play" type="button" class="guest-play-btn">
-            ✈ Play as Guest (Instant Flight)
-          </button>
-          <div class="guest-entry-hint">No sign-up needed — link an account anytime to save your base &amp; fleet.</div>
-          <div class="divider"><span>or sign in to save progress</span></div>
-        </div>
-
-        <div class="auth-tabs" role="tablist">
-          <button id="tab-signin" type="button" class="auth-tab active" role="tab" aria-selected="true">
-            Sign In
-          </button>
-          <button id="tab-register" type="button" class="auth-tab" role="tab" aria-selected="false">
-            Create Account
-          </button>
-        </div>
-
-        <form id="auth-form" class="auth-form" autocomplete="on">
-          <div id="auth-callsign-wrap" class="auth-field hidden">
-            <label for="auth-callsign">Pilot Callsign</label>
-            <input id="auth-callsign" type="text" maxlength="16" placeholder="e.g. VIPER" autocomplete="nickname" />
+        <div id="welcome-view" class="welcome-view">
+          <div class="welcome-hero">
+            <svg class="welcome-logo-icon" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+              <path d="M14 2L16.4 10.2L25 16.2L24.5 18.4L16.2 15.8L15.6 22.1L19.4 24.4L19 26L14 24.6L9 26L8.6 24.4L12.4 22.1L11.8 15.8L3.5 18.4L3 16.2L11.6 10.2L14 2Z" fill="currentColor" />
+            </svg>
+            <div class="welcome-brand">JETZONE</div>
           </div>
-          <div class="auth-field">
-            <label for="auth-email">Email</label>
-            <input id="auth-email" type="email" required placeholder="pilot@example.com" autocomplete="email" />
+          <p class="welcome-tagline">
+            Fly real Earth airspace. Carve your zone. Rule the skies.
+          </p>
+          <button id="btn-guest-play" type="button" class="click-to-play-btn">
+            ▶ CLICK TO PLAY
+          </button>
+          <div class="guest-entry-hint">
+            Instant flight near active airspace — no sign-up or GPS needed.
           </div>
-          <div class="auth-field">
-            <label for="auth-password">Password</label>
-            <input id="auth-password" type="password" required minlength="8" placeholder="At least 8 characters" autocomplete="current-password" />
+          <div id="welcome-error" class="auth-error hidden"></div>
+          <div class="welcome-account-row">
+            <span>Already have an account?</span>
+            <button id="btn-show-signin" type="button" class="welcome-link-btn">Sign In</button>
+            <span class="welcome-sep">·</span>
+            <button id="btn-show-register" type="button" class="welcome-link-btn">Create Account</button>
           </div>
-          <div id="auth-error" class="auth-error hidden"></div>
-          <button id="btn-auth-submit" type="submit" class="gps-btn">Sign In &amp; Enter Cockpit</button>
-        </form>
+        </div>
 
-        <div class="divider"><span>or continue with Google</span></div>
-        <button id="btn-google-auth" type="button" class="google-btn">
-          <svg class="google-logo" viewBox="0 0 24 24" aria-hidden="true">
-            <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z" />
-            <path fill="#34A853" d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z" />
-            <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 0 0 0 10.76l3.98-3.09z" />
-            <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
-          </svg>
-          <span id="google-auth-label">Sign in with Google</span>
-        </button>
-        <div id="google-hint" class="google-hint hidden"></div>
+        <div id="auth-form-view" class="hidden">
+          <div class="auth-header-row">
+            <button id="btn-auth-back" type="button" class="auth-back-btn" title="Back to Click to Play">← Back</button>
+            <div id="auth-modal-title" class="spawn-title">JETZONE PILOT ACCESS</div>
+            <button id="btn-auth-close" type="button" class="auth-close-btn hidden" title="Return to flight" aria-label="Close">✕</button>
+          </div>
+          <p id="auth-modal-desc" class="spawn-desc">
+            Sign in or create an account to save your fleet and choose your exact home base anywhere on Earth.
+          </p>
+
+          <div class="auth-tabs" role="tablist">
+            <button id="tab-signin" type="button" class="auth-tab active" role="tab" aria-selected="true">
+              Sign In
+            </button>
+            <button id="tab-register" type="button" class="auth-tab" role="tab" aria-selected="false">
+              Create Account
+            </button>
+          </div>
+
+          <form id="auth-form" class="auth-form" autocomplete="on">
+            <div id="auth-callsign-wrap" class="auth-field hidden">
+              <label for="auth-callsign">Pilot Callsign</label>
+              <input id="auth-callsign" type="text" maxlength="16" placeholder="e.g. VIPER" autocomplete="nickname" />
+            </div>
+            <div class="auth-field">
+              <label for="auth-email">Email</label>
+              <input id="auth-email" type="email" required placeholder="pilot@example.com" autocomplete="email" />
+            </div>
+            <div class="auth-field">
+              <label for="auth-password">Password</label>
+              <input id="auth-password" type="password" required minlength="8" placeholder="At least 8 characters" autocomplete="current-password" />
+            </div>
+            <div id="auth-error" class="auth-error hidden"></div>
+            <button id="btn-auth-submit" type="submit" class="gps-btn">Sign In &amp; Enter Cockpit</button>
+          </form>
+
+          <div class="divider"><span>or continue with Google</span></div>
+          <button id="btn-google-auth" type="button" class="google-btn">
+            <svg class="google-logo" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z" />
+              <path fill="#34A853" d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z" />
+              <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 0 0 0 10.76l3.98-3.09z" />
+              <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
+            </svg>
+            <span id="google-auth-label">Sign in with Google</span>
+          </button>
+          <div id="google-hint" class="google-hint hidden"></div>
+        </div>
       </div>
     </div>
 
-    <!-- Base Selection Overlay (shown after sign-in only if account has no territories yet) -->
+    <!-- Base Selection / Relocation Overlay (registered users) -->
     <div id="spawn-modal" class="spawn-modal hidden">
       <div class="spawn-card">
-        <div class="spawn-title">ESTABLISH HOME TERRITORY</div>
-        <p class="spawn-desc">
+        <div id="spawn-modal-title" class="spawn-title">ESTABLISH HOME TERRITORY</div>
+        <p id="spawn-modal-desc" class="spawn-desc">
           Drop your geo-marker to carve a natural ~25 km² home territory along real roads, rivers, and coastlines. Your base and fleet are saved to your account!
         </p>
 
+        <button id="btn-keep-base" type="button" class="keep-base-btn hidden">✓ Keep Current Base</button>
         <button id="btn-use-gps" class="gps-btn">📍 Use My Location (GPS)</button>
         <button id="btn-pick-on-map" type="button" class="pick-map-btn">🗺 Pick a Spot on the Map</button>
         <div id="gps-status" class="gps-status"></div>

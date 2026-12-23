@@ -1,23 +1,28 @@
 import type { AuthMeResponse, AuthUser } from './netProtocol';
 
 export interface AuthModalCallbacks {
-  onAuthenticated: (user: AuthUser) => void;
+  onAuthenticated: (user: AuthUser, meta?: { upgraded?: boolean }) => void;
   onUnauthenticated: () => void;
   onSignedOut: () => void;
 }
 
 /**
- * Self-contained Sign-In / Create Account / Google OAuth modal controller.
- * Owns all auth form DOM elements and /api/auth/* network requests so UI
+ * Self-contained Click-to-Play welcome + Sign-In / Create Account / Google OAuth
+ * modal controller. Owns all auth DOM elements and /api/auth/* requests so UI
  * changes here never touch the flight loop or map engine.
  */
 export class AuthModalController {
   private readonly modal: HTMLElement;
+  private readonly welcomeView: HTMLElement;
+  private readonly welcomeErrorEl: HTMLElement;
+  private readonly authFormView: HTMLElement;
   private readonly titleEl: HTMLElement;
   private readonly descEl: HTMLElement;
+  private readonly backBtn: HTMLButtonElement;
   private readonly closeBtn: HTMLButtonElement;
-  private readonly guestWrap: HTMLElement;
   private readonly guestBtn: HTMLButtonElement;
+  private readonly showSigninBtn: HTMLButtonElement;
+  private readonly showRegisterBtn: HTMLButtonElement;
   private readonly tabSignin: HTMLButtonElement;
   private readonly tabRegister: HTMLButtonElement;
   private readonly form: HTMLFormElement;
@@ -40,11 +45,16 @@ export class AuthModalController {
     this.callbacks = callbacks;
 
     this.modal = document.getElementById('auth-modal')!;
+    this.welcomeView = document.getElementById('welcome-view')!;
+    this.welcomeErrorEl = document.getElementById('welcome-error')!;
+    this.authFormView = document.getElementById('auth-form-view')!;
     this.titleEl = document.getElementById('auth-modal-title')!;
     this.descEl = document.getElementById('auth-modal-desc')!;
+    this.backBtn = document.getElementById('btn-auth-back') as HTMLButtonElement;
     this.closeBtn = document.getElementById('btn-auth-close') as HTMLButtonElement;
-    this.guestWrap = document.getElementById('guest-entry-wrap')!;
     this.guestBtn = document.getElementById('btn-guest-play') as HTMLButtonElement;
+    this.showSigninBtn = document.getElementById('btn-show-signin') as HTMLButtonElement;
+    this.showRegisterBtn = document.getElementById('btn-show-register') as HTMLButtonElement;
     this.tabSignin = document.getElementById('tab-signin') as HTMLButtonElement;
     this.tabRegister = document.getElementById('tab-register') as HTMLButtonElement;
     this.form = document.getElementById('auth-form') as HTMLFormElement;
@@ -65,6 +75,14 @@ export class AuthModalController {
     this.tabSignin.addEventListener('click', () => this.setMode('signin'));
     this.tabRegister.addEventListener('click', () => this.setMode('register'));
 
+    this.showSigninBtn.addEventListener('click', () => this.showAuthForm('signin'));
+    this.showRegisterBtn.addEventListener('click', () => this.showAuthForm('register'));
+    this.backBtn.addEventListener('click', () => {
+      if (!this.upgradeMode) {
+        this.showWelcome();
+      }
+    });
+
     this.closeBtn.addEventListener('click', () => {
       if (this.upgradeMode) {
         this.hide();
@@ -72,6 +90,7 @@ export class AuthModalController {
     });
 
     this.guestBtn.addEventListener('click', async () => {
+      this.setWelcomeError(null);
       this.setError(null);
       this.guestBtn.disabled = true;
       this.submitBtn.disabled = true;
@@ -82,14 +101,15 @@ export class AuthModalController {
         });
         const data = (await res.json()) as Partial<AuthMeResponse> & { error?: string };
         if (!res.ok || !data.user) {
-          this.setError(data.error || 'Could not start guest flight. Please try again.');
+          this.setWelcomeError(data.error || 'Could not start flight. Please try again.');
           return;
         }
         this.hide();
+        this.setWelcomeError(null);
         this.setError(null);
         this.callbacks.onAuthenticated(data.user);
       } catch {
-        this.setError('Unable to reach server. Please check your connection.');
+        this.setWelcomeError('Unable to reach server. Please check your connection.');
       } finally {
         this.guestBtn.disabled = false;
         this.submitBtn.disabled = false;
@@ -178,24 +198,51 @@ export class AuthModalController {
     }
   }
 
-  show(): void {
+  private setWelcomeError(message: string | null): void {
+    if (!message) {
+      this.welcomeErrorEl.textContent = '';
+      this.welcomeErrorEl.classList.add('hidden');
+    } else {
+      this.welcomeErrorEl.textContent = message;
+      this.welcomeErrorEl.classList.remove('hidden');
+    }
+  }
+
+  showWelcome(): void {
     this.upgradeMode = false;
+    this.welcomeView.classList.remove('hidden');
+    this.authFormView.classList.add('hidden');
+    this.setWelcomeError(null);
+    this.setError(null);
+    this.modal.classList.remove('hidden');
+  }
+
+  showAuthForm(mode: 'signin' | 'register' = 'signin'): void {
+    this.upgradeMode = false;
+    this.welcomeView.classList.add('hidden');
+    this.authFormView.classList.remove('hidden');
     this.titleEl.textContent = 'JETZONE PILOT ACCESS';
     this.descEl.textContent =
-      'Fly right away as a guest, or sign in to save your territories and fleet across sessions.';
+      'Sign in or create an account to save your fleet and choose your exact home base anywhere on Earth.';
+    this.backBtn.classList.remove('hidden');
     this.closeBtn.classList.add('hidden');
-    this.guestWrap.classList.remove('hidden');
-    this.setMode(this.mode);
+    this.setMode(mode);
     this.modal.classList.remove('hidden');
+  }
+
+  show(): void {
+    this.showWelcome();
   }
 
   showUpgrade(): void {
     this.upgradeMode = true;
+    this.welcomeView.classList.add('hidden');
+    this.authFormView.classList.remove('hidden');
     this.titleEl.textContent = 'SAVE YOUR PROGRESS';
     this.descEl.textContent =
-      'Create an account or continue with Google to permanently save your current base, jets, and fleet without leaving flight.';
+      'Create an account or continue with Google to save your fleet and unlock custom GPS or map-pick home base placement.';
+    this.backBtn.classList.add('hidden');
     this.closeBtn.classList.remove('hidden');
-    this.guestWrap.classList.add('hidden');
     this.setMode('register');
     this.modal.classList.remove('hidden');
   }
@@ -211,15 +258,15 @@ export class AuthModalController {
     } catch {
       // Ignore network error on logout; clear client state regardless
     }
-    this.show();
+    this.showWelcome();
     this.callbacks.onSignedOut();
   }
 
   async bootstrap(): Promise<void> {
     const params = new URLSearchParams(window.location.search);
     const authError = params.get('authError');
-    if (authError) {
-      this.setError(`Google Sign-In failed (${authError.replace(/_/g, ' ')}). Please try again.`);
+    const upgraded = params.get('upgraded') === '1';
+    if (authError || upgraded) {
       window.history.replaceState({}, '', window.location.pathname);
     }
 
@@ -230,14 +277,19 @@ export class AuthModalController {
       if (data.authenticated && data.user) {
         this.hide();
         this.setError(null);
-        this.callbacks.onAuthenticated(data.user);
+        this.callbacks.onAuthenticated(data.user, { upgraded });
       } else {
-        this.show();
+        if (authError) {
+          this.showAuthForm('signin');
+          this.setError(`Google Sign-In failed (${authError.replace(/_/g, ' ')}). Please try again.`);
+        } else {
+          this.showWelcome();
+        }
         this.callbacks.onUnauthenticated();
       }
     } catch {
-      this.show();
-      this.setError('Connecting to server… refresh if this persists.');
+      this.showWelcome();
+      this.setWelcomeError('Connecting to server… refresh if this persists.');
     }
   }
 }
