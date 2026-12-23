@@ -1,5 +1,6 @@
 import './style.css';
 import { TerrainMapController } from './mapController';
+import { registerTileCacheWorker } from './tileCache';
 import {
   AFTERBURNER_IGNITION_DURATION_SEC,
   BOOST_BONUS_KMH,
@@ -242,6 +243,13 @@ const hud = new HudPanelsController({
     mapController.toggleMode();
     hud.updateOrientationButton(mapController.getMode());
   },
+  onToggleMapTheme: () => {
+    const next = mapController.toggleMapTheme();
+    hud.updateMapThemeButton(next);
+    hud.showToast(
+      next === 'satellite' ? '🛰 Switched to Esri Satellite Imagery' : '🗺 Switched to Tactical Vector Map'
+    );
+  },
   onSignOut: () => {
     void authModal.signOut();
   },
@@ -348,6 +356,8 @@ const mapController = new TerrainMapController(
   11.8,
   (following) => hud.updateCenterButton(following)
 );
+hud.updateMapThemeButton(mapController.getMapTheme());
+registerTileCacheWorker();
 const flightInput = new FlightInput();
 const overlay = new FlightCanvasOverlay(
   document.getElementById('flight-canvas') as HTMLCanvasElement

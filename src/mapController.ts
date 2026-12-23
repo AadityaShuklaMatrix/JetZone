@@ -3,6 +3,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import type { NetTerritory } from './netProtocol';
 
 export type CameraOrientationMode = 'nose-up' | 'north-up';
+export type MapVisualTheme = 'satellite' | 'tactical';
 
 export interface CameraSnapshot {
   lat: number;
@@ -15,6 +16,42 @@ export interface CameraSnapshot {
 }
 
 const OPENFREEMAP_LIBERTY_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
+export const ESRI_WORLD_IMAGERY_SOURCE_ID = 'esri-world-imagery';
+export const ESRI_WORLD_IMAGERY_LAYER_ID = 'esri-world-imagery-layer';
+export const ESRI_WORLD_IMAGERY_ATTRIBUTION =
+  '&copy; Esri, Maxar, Earthstar Geographics';
+export const MAP_THEME_STORAGE_KEY = 'jetzone.mapTheme';
+
+/**
+ * Builds the Esri World Imagery XYZ raster tile URL.
+ * When `VITE_ARCGIS_API_KEY` is provided, appends `?token=<key>` for ArcGIS Location Platform
+ * commercial quota tracking; otherwise uses the standard World Imagery MapServer endpoint.
+ */
+export function buildEsriImageryTileUrl(apiKey?: string): string {
+  const base =
+    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+  const trimmed = (apiKey ?? '').trim();
+  if (!trimmed) return base;
+  return `${base}?token=${encodeURIComponent(trimmed)}`;
+}
+
+export function loadSavedMapTheme(): MapVisualTheme {
+  try {
+    const raw = window.localStorage.getItem(MAP_THEME_STORAGE_KEY);
+    if (raw === 'tactical' || raw === 'satellite') return raw;
+  } catch {
+    // Ignore storage access errors in private/restricted browsers
+  }
+  return 'satellite';
+}
+
+export function saveMapTheme(theme: MapVisualTheme): void {
+  try {
+    window.localStorage.setItem(MAP_THEME_STORAGE_KEY, theme);
+  } catch {
+    // Ignore storage access errors
+  }
+}
 
 // Heavy street-level layers not needed from fighter-jet altitude
 const CLUTTER_LAYER_PATTERNS = [
@@ -38,6 +75,7 @@ export function normalizeBearing(deg: number): number {
 export class TerrainMapController {
   private map: MapLibreMap;
   private mode: CameraOrientationMode = 'nose-up';
+  private mapTheme: MapVisualTheme = loadSavedMapTheme();
   private following = true;
   private pointerDownOnMap = false;
   private pointerStartX = 0;
@@ -70,7 +108,7 @@ export class TerrainMapController {
       bearing: 0,
       attributionControl: false,
       fadeDuration: 0,
-      maxTileCacheSize: 120,
+      maxTileCacheSize: 200,
       dragPan: true,
       dragRotate: true,
       keyboard: false,
@@ -82,6 +120,8 @@ export class TerrainMapController {
     this.map.on('style.load', () => {
       this.stripHeavyLayers();
       this.applyTacticalTerrainTheme();
+      this.ensureSatelliteLayer();
+      this.applyMapThemeVisibility();
       this.ensureTerritoryLayers();
       this.loaded = true;
       if (this.pendingOwnedTerritories.length > 0) {
@@ -515,6 +555,103 @@ export class TerrainMapController {
         }
       }
     }
+  }
+
+  /**
+   * Inserts Esri World Imagery below vector boundaries and city/place labels
+   * while leaving the underlying vector `water` fill layer active so `isPointOnMapWater()`
+   * continues to reject ocean/lake base placements with zero regressions.
+   */
+  private ensureSatelliteLayer(): void {
+    if (!this.map.getSource(ESRI_WORLD_IMAGERY_SOURCE_ID)) {
+      const envKey =
+        typeof import.meta !== 'undefined'
+          ? (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_ARCGIS_API_KEY
+          : undefined;
+      this.map.addSource(ESRI_WORLD_IMAGERY_SOURCE_ID, {
+        type: 'raster',
+        tiles: [buildEsriImageryTileUrl(envKey)],
+        tileSize: 256,
+        maxzoom: 17,
+        attribution: ESRI_WORLD_IMAGERY_ATTRIBUTION,
+      });
+    }
+
+    if (!this.map.getLayer(ESRI_WORLD_IMAGERY_LAYER_ID)) {
+      const layers = this.map.getStyle().layers ?? [];
+      // Place satellite imagery right beneath country/state borders and text labels
+      // so real satellite terrain + crisp tactical city names render together.
+      const beforeLayer = layers.find((l) => {
+        const id = l.id.toLowerCase();
+        return id.startsWith('boundary_') || l.type === 'symbol';
+      });
+
+      this.map.addLayer(
+        {
+          id: ESRI_WORLD_IMAGERY_LAYER_ID,
+          type: 'raster',
+          source: ESRI_WORLD_IMAGERY_SOURCE_ID,
+          layout: {
+            visibility: this.mapTheme === 'satellite' ? 'visible' : 'none',
+          },
+          paint: {
+            'raster-opacity': 1,
+            // Subtle tactical grading so phosphor-green HUD, hex bases, and jets pop cleanly
+            'raster-brightness-min': 0.02,
+            'raster-brightness-max': 0.86,
+            'raster-contrast': 0.14,
+            'raster-saturation': -0.1,
+            'raster-fade-duration': 0,
+          },
+        },
+        beforeLayer?.id
+      );
+    }
+  }
+
+  private applyMapThemeVisibility(): void {
+    if (!this.map.getLayer(ESRI_WORLD_IMAGERY_LAYER_ID)) return;
+    const isSat = this.mapTheme === 'satellite';
+    this.map.setLayoutProperty(
+      ESRI_WORLD_IMAGERY_LAYER_ID,
+      'visibility',
+      isSat ? 'visible' : 'none'
+    );
+
+    // Boost city/border label halos slightly on satellite imagery for high contrast
+    const layers = this.map.getStyle().layers ?? [];
+    for (const layer of layers) {
+      if (layer.type !== 'symbol') continue;
+      const lower = layer.id.toLowerCase();
+      if (lower.startsWith('label_') || lower === 'airport') {
+        try {
+          this.map.setPaintProperty(layer.id, 'text-halo-color', isSat ? '#030806' : '#05110b');
+          this.map.setPaintProperty(layer.id, 'text-halo-width', isSat ? 1.8 : 1.3);
+        } catch {
+          // Ignore unsupported paint properties
+        }
+      }
+    }
+  }
+
+  public getMapTheme(): MapVisualTheme {
+    return this.mapTheme;
+  }
+
+  public setMapTheme(next: MapVisualTheme): void {
+    if (this.mapTheme === next) return;
+    this.mapTheme = next;
+    saveMapTheme(next);
+    if (this.loaded) {
+      this.ensureSatelliteLayer();
+      this.applyMapThemeVisibility();
+    }
+  }
+
+  public toggleMapTheme(): MapVisualTheme {
+    const next: MapVisualTheme = this.mapTheme === 'satellite' ? 'tactical' : 'satellite';
+    this.setMapTheme(next);
+    return next;
   }
 
   public isFollowing(): boolean {

@@ -28,6 +28,7 @@ export interface HudCallbacks {
   onCycleMainJet: () => void;
   onRecenter: () => void;
   onToggleOrientation: () => void;
+  onToggleMapTheme?: () => void;
   onSignOut: () => void;
   onGuestSave?: () => void;
   onAddWingman: () => void;
@@ -146,6 +147,7 @@ export class HudPanelsController {
   private readonly cmdSettingsPopover: HTMLElement;
   private readonly popRecenter: HTMLButtonElement;
   private readonly popToggleOrientation: HTMLButtonElement;
+  private readonly popToggleMapTheme: HTMLButtonElement;
   private readonly hudPilot: HTMLElement;
   private readonly hudZones: HTMLElement;
   private readonly hudJet: HTMLElement;
@@ -230,6 +232,7 @@ export class HudPanelsController {
     this.cmdSettingsPopover = document.getElementById('cmd-settings-popover')!;
     this.popRecenter = document.getElementById('pop-recenter') as HTMLButtonElement;
     this.popToggleOrientation = document.getElementById('pop-toggle-orientation') as HTMLButtonElement;
+    this.popToggleMapTheme = document.getElementById('pop-toggle-map-theme') as HTMLButtonElement;
     this.hudPilot = document.getElementById('hud-pilot')!;
     this.hudZones = document.getElementById('hud-zones')!;
     this.hudJet = document.getElementById('hud-jet')!;
@@ -457,6 +460,11 @@ export class HudPanelsController {
       this.btnCmdSettings.classList.remove('active');
     });
 
+    this.popToggleMapTheme.addEventListener('click', () => {
+      this.popToggleMapTheme.blur();
+      this.callbacks.onToggleMapTheme?.();
+    });
+
     this.quickChatForm.addEventListener('submit', (e) => {
       e.preventDefault();
       const text = this.quickChatInput.value.trim();
@@ -514,6 +522,11 @@ export class HudPanelsController {
 
   setGuestSaveVisible(visible: boolean): void {
     this.btnGuestSave.classList.toggle('hidden', !visible);
+  }
+
+  updateMapThemeButton(theme: 'satellite' | 'tactical'): void {
+    this.popToggleMapTheme.textContent =
+      theme === 'satellite' ? '🛰 Map: Satellite (Esri)' : '🗺 Map: Tactical Vector';
   }
 
   setSignedOutReadout(): void {

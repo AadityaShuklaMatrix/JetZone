@@ -1,0 +1,86 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  buildEsriImageryTileUrl,
+  ESRI_WORLD_IMAGERY_ATTRIBUTION,
+} from '../src/mapController';
+import {
+  isCacheableSatelliteTileUrl,
+  normalizeSatelliteTileCacheKey,
+} from '../src/tileCache';
+
+describe('Esri World Imagery & Client Tile Cache', () => {
+  it('builds the standard Esri World Imagery tile URL without an API key', () => {
+    expect(buildEsriImageryTileUrl()).toBe(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+    );
+    expect(buildEsriImageryTileUrl('   ')).toBe(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+    );
+    expect(ESRI_WORLD_IMAGERY_ATTRIBUTION).toContain('Esri');
+  });
+
+  it('appends a trimmed, URL-encoded ArcGIS token when an API key is provided', () => {
+    expect(buildEsriImageryTileUrl('  AAPK_test+key/123  ')).toBe(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?token=AAPK_test%2Bkey%2F123'
+    );
+  });
+
+  it('strictly scopes the tile cache to HTTPS Esri World Imagery tiles only', () => {
+    // Valid tiles
+    expect(
+      isCacheableSatelliteTileUrl(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/11/791/327'
+      )
+    ).toBe(true);
+    expect(
+      isCacheableSatelliteTileUrl(
+        'https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/tile/14/6328/2618?token=abc123'
+      )
+    ).toBe(true);
+
+    // Must reject non-HTTPS, app routes, lookalike domains, and non-tile paths
+    expect(
+      isCacheableSatelliteTileUrl(
+        'http://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/11/791/327'
+      )
+    ).toBe(false);
+    expect(
+      isCacheableSatelliteTileUrl(
+        'https://server.arcgisonline.com.evil.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/11/791/327'
+      )
+    ).toBe(false);
+    expect(
+      isCacheableSatelliteTileUrl('https://jetzone.fun/api/auth/me')
+    ).toBe(false);
+    expect(
+      isCacheableSatelliteTileUrl('https://tiles.openfreemap.org/planet/20250101/11/327/791.pbf')
+    ).toBe(false);
+    expect(
+      isCacheableSatelliteTileUrl(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/11/abc/327'
+      )
+    ).toBe(false);
+    expect(isCacheableSatelliteTileUrl('not-a-url')).toBe(false);
+  });
+
+  it('normalizes cache keys by stripping query tokens so rotated keys still reuse cached tiles', () => {
+    const withToken =
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/12/1582/655?token=secret123';
+    const withoutToken =
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/12/1582/655';
+    expect(normalizeSatelliteTileCacheKey(withToken)).toBe(withoutToken);
+    expect(normalizeSatelliteTileCacheKey(withoutToken)).toBe(withoutToken);
+  });
+
+  it('ships public/tile-cache-sw.js with a bounded tile cap and strict Esri URL scoping', () => {
+    const swPath = path.resolve(process.cwd(), 'public/tile-cache-sw.js');
+    expect(fs.existsSync(swPath)).toBe(true);
+    const swCode = fs.readFileSync(swPath, 'utf8');
+    expect(swCode).toContain('MAX_CACHED_TILES = 800');
+    expect(swCode).toContain("if (req.method !== 'GET') return;");
+    expect(swCode).toContain('World_Imagery');
+    expect(swCode).toContain('trimTileCache');
+  });
+});
