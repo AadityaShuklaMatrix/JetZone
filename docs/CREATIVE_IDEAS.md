@@ -11,6 +11,7 @@ This document tracks creative gameplay, visual, and performance suggestions prop
 - [ ] **Hex Grid Tactical Coordinate Labels (e.g. `HEX-42E-18N`):** Show each hex base's deterministic grid code in the active aircraft card and drop broadcasts so squads can call out sectors cleanly in radio chat.
 - [ ] **Adaptive Flight-Speed Map LOD (Supersonic Performance Mode):** Automatically hide minor road/highway label layers while flying above `5,000 km/h` (when pilots only need cities, coastlines, and bases) and fade them back in when slowing down or parked — cuts MapLibre symbol collision CPU cost during high-speed chases and dogfights.
 - [ ] **Per-Jet Squadron Liveries & Combat-Unlocked Ace Skins:** Let players assign a distinct livery to each jet in their 6-jet fleet (e.g. Black Ops for lead jet, Tactical Blue for wingmen) and unlock rare Ace liveries via live combat kills or territory captures (tracked in D1).
+- [ ] **Live Public Sector Feed (`GET /api/public-stats`):** Edge-cached (30s) public JSON endpoint returning live active pilot count, total claimed territories, and busiest cities (zero private user data) so game directories, Discord bots, and AI assistants can display real-time activity for `jetzone.fun`.
 
 ---
 
