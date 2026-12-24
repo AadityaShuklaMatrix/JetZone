@@ -196,7 +196,7 @@
         <div><span>Steer</span><kbd>A / D</kbd></div>
         <div><span>Speed (1k–3k)</span><kbd>W / S</kbd></div>
         <div><span>Fire Guns</span><kbd>Hold F</kbd></div>
-        <div><span>+3,000 Boost</span><kbd>Hold Space</kbd></div>
+        <div><span>+4,000 Boost</span><kbd>Hold Space</kbd></div>
         <div><span>Land &amp; Repair</span><kbd>L</kbd></div>
         <div><span>Switch Plane</span><kbd>Shift+S</kbd></div>
       </div>
@@ -336,7 +336,7 @@
         </span>
       </button>
 
-      <div id="throttle-bar" class="throttle-bar hidden" title="Adjust cruise speed (1,000 – 3,000 km/h) using W / S or the slider">
+      <div id="throttle-bar" class="throttle-bar hidden" title="Adjust cruise speed (1,000 – 8,000 km/h) using W / S or the slider">
         <span class="throttle-label">SPEED</span>
         <button id="btn-speed-down" class="throttle-step-btn" type="button" title="Decrease speed (S / ↓)" aria-label="Decrease speed">−</button>
         <input
@@ -344,7 +344,7 @@
           class="throttle-slider"
           type="range"
           min="1000"
-          max="3000"
+          max="8000"
           step="100"
           value="1000"
           aria-label="Cruise speed in km/h"
@@ -373,14 +373,14 @@
           </span>
         </button>
 
-        <button id="btn-boost" class="dock-hex-btn dock-boost ready" type="button" title="Hold Space for +3,000 km/h Boost (up to 15s)">
+        <button id="btn-boost" class="dock-hex-btn dock-boost ready" type="button" title="Hold Space for +4,000 km/h Boost (up to 15s)">
           <span class="dock-hex-inner">
             <svg class="dock-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M13.5 2.5L5.5 13H11.5L10.5 21.5L18.5 11H12.5L13.5 2.5Z" fill="currentColor" />
             </svg>
             <span class="dock-text">
               <span class="dock-label" id="boost-title">BOOST (SPACE)</span>
-              <span class="dock-sub" id="boost-sub">15.0s • +3K</span>
+              <span class="dock-sub" id="boost-sub">15.0s • +4K</span>
             </span>
           </span>
         </button>

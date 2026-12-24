@@ -53,8 +53,8 @@ describe('flightModel — strict physics and invariants', () => {
     expect(jet.boostFuelSec).toBe(BOOST_DURATION_SEC);
   });
 
-  it('travels exact physical distance along heading at 1000, 2000, and 3000 km/h', () => {
-    for (const targetSpeed of [MIN_CRUISE_SPEED_KMH, 2000, MAX_CRUISE_SPEED_KMH]) {
+  it('travels exact physical distance along heading at 1000, 4500, and 8000 km/h', () => {
+    for (const targetSpeed of [MIN_CRUISE_SPEED_KMH, 4500, MAX_CRUISE_SPEED_KMH]) {
       const jet = createParkedJet(20.0, 78.0, 0, 'base-1'); // Due North
       takeOffJet(jet);
       setJetThrottleSpeed(jet, targetSpeed);
@@ -85,9 +85,11 @@ describe('flightModel — strict physics and invariants', () => {
     }
   });
 
-  it('clamps throttle strictly within [1000, 3000] km/h and scales turn rate accurately', () => {
+  it('clamps throttle strictly within [1000, 8000] km/h and scales turn rate accurately', () => {
     const jet = createParkedJet(0, 0, 0, null);
     takeOffJet(jet);
+    expect(MAX_CRUISE_SPEED_KMH).toBe(8000);
+    expect(BOOST_BONUS_KMH).toBe(4000);
 
     setJetThrottleSpeed(jet, 50);
     expect(jet.throttleSpeedKmh).toBe(MIN_CRUISE_SPEED_KMH);
@@ -98,16 +100,17 @@ describe('flightModel — strict physics and invariants', () => {
     expect(getJetTurnRate(jet)).toBeCloseTo(MAX_CRUISE_TURN_RATE_DEG_PER_SEC, 5);
   });
 
-  it('Hold-to-Boost adds +3000 km/h, recharges when released early, and only enters cooldown on full 15s drain', () => {
+  it('Hold-to-Boost adds +4000 km/h (up to 12,000 km/h), recharges when released early, and only enters cooldown on full 15s drain', () => {
     const jet = createParkedJet(10, 10, 90, null);
     takeOffJet(jet);
-    setJetThrottleSpeed(jet, 3000);
+    setJetThrottleSpeed(jet, 8000);
 
-    // Hold boost for 5s (partial drain) -> should boost at 6000 km/h and NOT enter cooldown on release
+    // Hold boost for 5s (partial drain) -> should boost at 12,000 km/h and NOT enter cooldown on release
     for (let i = 0; i < 100; i++) {
       stepJet(jet, 0, 0.05, true);
     }
     expect(jet.boostPhase).toBe('boosting');
+    expect(jet.speedKmh).toBe(12000);
     expect(jet.speedKmh).toBe(MAX_CRUISE_SPEED_KMH + BOOST_BONUS_KMH);
     expect(getJetTurnRate(jet)).toBe(BOOST_TURN_RATE_DEG_PER_SEC);
     expect(jet.boostFuelSec).toBeCloseTo(BOOST_DURATION_SEC - 5, 1);

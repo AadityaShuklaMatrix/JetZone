@@ -48,9 +48,9 @@ export interface JetState {
 }
 
 export const MIN_CRUISE_SPEED_KMH = 1000;
-export const MAX_CRUISE_SPEED_KMH = 3000;
+export const MAX_CRUISE_SPEED_KMH = 8000;
 export const CRUISE_SPEED_KMH = MIN_CRUISE_SPEED_KMH;
-export const BOOST_BONUS_KMH = 3000; // +3,000 km/h on top of current throttle speed
+export const BOOST_BONUS_KMH = 4000; // +4,000 km/h on top of current throttle speed (up to 12,000 km/h)
 export const BOOST_SPEED_KMH = CRUISE_SPEED_KMH + BOOST_BONUS_KMH;
 export const COOLDOWN_SPEED_KMH = 600;
 export const BOOST_DURATION_SEC = 15;

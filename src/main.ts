@@ -1,5 +1,10 @@
 import './style.css';
-import { isSatelliteMapFeatureEnabled, TerrainMapController } from './mapController';
+import {
+  computeZoomForScaleKm,
+  DEFAULT_FLIGHT_SCALE_KM,
+  isSatelliteMapFeatureEnabled,
+  TerrainMapController,
+} from './mapController';
 import { registerTileCacheWorker } from './tileCache';
 import {
   AFTERBURNER_IGNITION_DURATION_SEC,
@@ -353,7 +358,7 @@ const authModal = new AuthModalController({
 const mapController = new TerrainMapController(
   'map',
   [-122.4194, 37.7749],
-  11.8,
+  computeZoomForScaleKm(37.7749, DEFAULT_FLIGHT_SCALE_KM),
   (following) => hud.updateCenterButton(following)
 );
 const satelliteMapEnabled = isSatelliteMapFeatureEnabled();
@@ -371,8 +376,7 @@ const worldMinimap = new WorldMinimap(
   (lng, lat) => {
     mapController.setFollowing(false);
     // Exact latitude-adjusted zoom where MapLibre's 120px metric scale bar reads "50 km" (~500 m/px)
-    const cosLat = Math.max(0.15, Math.cos((lat * Math.PI) / 180));
-    const zoomFor50KmScale = Math.max(3, Math.min(16.5, Math.log2((78271.517 * cosLat) / 500)));
+    const zoomFor50KmScale = computeZoomForScaleKm(lat, 50);
     mapController.jumpToLocation(lng, lat, zoomFor50KmScale, 0);
   },
   () => recenterOnJet()
@@ -609,7 +613,12 @@ const mp = new MultiplayerClient({
       const main = getMainLocalJet();
       if (main) {
         cameraBearingDeg = 0;
-        mapController.jumpToLocation(main.jet.lng, main.jet.lat, 12.2, 0);
+        mapController.jumpToLocation(
+          main.jet.lng,
+          main.jet.lat,
+          computeZoomForScaleKm(main.jet.lat, DEFAULT_FLIGHT_SCALE_KM),
+          0
+        );
         mapController.setFollowing(true);
       }
       syncFlightControlsUI();
@@ -958,7 +967,8 @@ function recenterOnJet(preferredZoom?: number): void {
     return;
   }
 
-  const endZoom = preferredZoom ?? (startZoom < 11.5 ? 12.8 : startZoom);
+  const defaultZoom = computeZoomForScaleKm(jet.lat, DEFAULT_FLIGHT_SCALE_KM);
+  const endZoom = preferredZoom ?? (startZoom < defaultZoom - 0.5 ? defaultZoom : startZoom);
   const rawDip = Math.min(2.8, Math.max(1.2, Math.log2(distKm + 2) * 0.45));
   const minPeakZoom = 4.0;
   const midZoom = (startZoom + endZoom) * 0.5;
@@ -1099,15 +1109,21 @@ async function establishHomeBase(
 
   let baseCoords = pickNonOverlappingBaseCoords(lat, lng);
 
+  const baseZoom = computeZoomForScaleKm(baseCoords.lat, DEFAULT_FLIGHT_SCALE_KM);
   mapController.setFollowing(false);
-  mapController.jumpToLocation(baseCoords.lng, baseCoords.lat, 11.8, 0);
+  mapController.jumpToLocation(baseCoords.lng, baseCoords.lat, baseZoom, 0);
   await mapController.waitUntilIdle(1800);
 
   // Re-check after tile idle in case another player claimed this spot while we waited
   const refreshedCoords = pickNonOverlappingBaseCoords(baseCoords.lat, baseCoords.lng);
   if (approxDistanceKm(baseCoords.lat, baseCoords.lng, refreshedCoords.lat, refreshedCoords.lng) > 0.2) {
     baseCoords = refreshedCoords;
-    mapController.jumpToLocation(baseCoords.lng, baseCoords.lat, 11.8, 0);
+    mapController.jumpToLocation(
+      baseCoords.lng,
+      baseCoords.lat,
+      computeZoomForScaleKm(baseCoords.lat, DEFAULT_FLIGHT_SCALE_KM),
+      0
+    );
     await mapController.waitUntilIdle(1200);
   }
 
@@ -1116,7 +1132,12 @@ async function establishHomeBase(
     const dryLand = findNearbyVectorLandCoords(baseCoords.lat, baseCoords.lng);
     if (dryLand) {
       baseCoords = dryLand;
-      mapController.jumpToLocation(baseCoords.lng, baseCoords.lat, 11.8, 0);
+      mapController.jumpToLocation(
+        baseCoords.lng,
+        baseCoords.lat,
+        computeZoomForScaleKm(baseCoords.lat, DEFAULT_FLIGHT_SCALE_KM),
+        0
+      );
       await mapController.waitUntilIdle(900);
     } else if (autoSpawn && retryAttempt < INLAND_AUTO_FALLBACKS.length) {
       const fb = INLAND_AUTO_FALLBACKS[retryAttempt];
@@ -1230,7 +1251,7 @@ function handleTakeOff(): void {
   takeOffJet(main.jet);
   sendLocalJetSnapshot(main, 0);
   syncFlightControlsUI();
-  recenterOnJet(12.8);
+  recenterOnJet(computeZoomForScaleKm(main.jet.lat, DEFAULT_FLIGHT_SCALE_KM));
 }
 
 function findClosestOwnedLandingTerritory(local: LocalJet): NetTerritory | null {
@@ -1716,7 +1737,7 @@ function stepWorldSimulation(
     const isMain = local.id === mainJetId;
     const localTurn: -1 | 0 | 1 = isMain ? turnAxis : 0;
     if (isMain && local.jet.flying && throttleAxis !== 0) {
-      setJetThrottleSpeed(local.jet, local.jet.throttleSpeedKmh + throttleAxis * 1200 * dt);
+      setJetThrottleSpeed(local.jet, local.jet.throttleSpeedKmh + throttleAxis * 2500 * dt);
     }
     const prevBoostPhase = local.jet.boostPhase;
     stepJet(local.jet, localTurn, dt, isMain && boosting);

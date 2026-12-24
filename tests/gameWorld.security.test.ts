@@ -303,10 +303,41 @@ describe('GameWorldCore — exhaustive security, anti-cheat, combat, and offline
       );
 
       const stored = persistence.jets.get('alpha-j1')!;
-      expect(stored.speedKmh).toBeLessThanOrEqual(6200);
+      expect(stored.speedKmh).toBeLessThanOrEqual(12200);
       expect(stored.turnRateDegPerSec).toBeLessThanOrEqual(150);
       expect(stored.hp).toBe(100);
       expect(stored.maxHp).toBe(100);
+    });
+
+    it('accepts legitimate 8,000 km/h cruise and 12,000 km/h boosted flight speeds', () => {
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-j1', 'terr-alpha', 37.77, -122.42, {
+            flying: true,
+            speedKmh: 8000,
+            boostPhase: 'ready',
+          }),
+        })
+      );
+      expect(persistence.jets.get('alpha-j1')!.speedKmh).toBe(8000);
+
+      // 100ms later at 12,000 km/h boosted -> ~0.333 km North (~0.003 deg lat) is valid
+      vi.advanceTimersByTime(100);
+      world.handleMessage(
+        alpha.id,
+        JSON.stringify({
+          type: 'JET_UPDATE',
+          jet: makeJetPayload('alpha-j1', 'terr-alpha', 37.773, -122.42, {
+            flying: true,
+            speedKmh: 12000,
+            boostPhase: 'boosting',
+          }),
+        })
+      );
+      expect(persistence.jets.get('alpha-j1')!.speedKmh).toBe(12000);
+      expect(persistence.jets.get('alpha-j1')!.lat).toBeCloseTo(37.773, 4);
     });
 
     it('rejects NaN, Infinity, out-of-range coordinates, invalid waypoints, and >64 KB payloads', () => {
@@ -492,7 +523,7 @@ describe('GameWorldCore — exhaustive security, anti-cheat, combat, and offline
       if (shotMsg && shotMsg.type === 'SHOT_FIRED') {
         expect(shotMsg.shot.lat).toBeCloseTo(37.77, 1);
         expect(shotMsg.shot.lng).toBeCloseTo(-122.42, 1);
-        expect(shotMsg.shot.speedKmh).toBeLessThanOrEqual(8600);
+        expect(shotMsg.shot.speedKmh).toBeLessThanOrEqual(14600);
       }
 
       // Step simulation: Charlie in Tokyo must take 0 damage

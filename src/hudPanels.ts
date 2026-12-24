@@ -363,12 +363,12 @@ export class HudPanelsController {
     });
 
     this.btnSpeedDown.addEventListener('click', () => {
-      this.callbacks.onThrottleStep(-200);
+      this.callbacks.onThrottleStep(-500);
       this.btnSpeedDown.blur();
     });
 
     this.btnSpeedUp.addEventListener('click', () => {
-      this.callbacks.onThrottleStep(200);
+      this.callbacks.onThrottleStep(500);
       this.btnSpeedUp.blur();
     });
 
@@ -821,7 +821,7 @@ export class HudPanelsController {
     if (!main.jet.flying) return;
     if (main.jet.boostPhase === 'boosting') {
       this.boostTitle.textContent = 'BOOSTING';
-      this.boostSub.textContent = `${main.jet.boostFuelSec.toFixed(1)}s • +3K`;
+      this.boostSub.textContent = `${main.jet.boostFuelSec.toFixed(1)}s • +${Math.round(BOOST_BONUS_KMH / 1000)}K`;
       this.btnBoost.className = 'dock-hex-btn dock-boost boosting';
       this.btnBoost.disabled = false;
     } else if (main.jet.boostPhase === 'cooldown') {
@@ -832,8 +832,9 @@ export class HudPanelsController {
     } else {
       const fuelSec = main.jet.boostFuelSec;
       this.boostTitle.textContent = 'BOOST (SPACE)';
+      const boostTag = `+${Math.round(BOOST_BONUS_KMH / 1000)}K`;
       this.boostSub.textContent =
-        fuelSec < BOOST_DURATION_SEC - 0.1 ? `${fuelSec.toFixed(1)}s • +3K` : '15.0s • +3K';
+        fuelSec < BOOST_DURATION_SEC - 0.1 ? `${fuelSec.toFixed(1)}s • ${boostTag}` : `15.0s • ${boostTag}`;
       this.btnBoost.className = 'dock-hex-btn dock-boost ready';
       this.btnBoost.disabled = false;
     }

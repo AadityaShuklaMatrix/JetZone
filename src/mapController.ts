@@ -21,6 +21,26 @@ export const ESRI_WORLD_IMAGERY_LAYER_ID = 'esri-world-imagery-layer';
 export const ESRI_WORLD_IMAGERY_ATTRIBUTION =
   '&copy; Esri, Maxar, Earthstar Geographics';
 export const MAP_THEME_STORAGE_KEY = 'jetzone.mapTheme';
+export const DEFAULT_FLIGHT_SCALE_KM = 3;
+export const HOME_TERRITORY_FILL_OPACITY = 0.11;
+export const REMOTE_TERRITORY_FILL_OPACITY = 0.1;
+
+/**
+ * Computes the latitude-adjusted MapLibre zoom where a 120px metric ScaleControl
+ * displays `scaleKm` cleanly (targeting ~100px bar width -> 1.2 * scaleKm across 120px).
+ */
+export function computeZoomForScaleKm(
+  lat: number,
+  scaleKm: number,
+  minZoom = 3,
+  maxZoom = 16.5
+): number {
+  const clampedLat = Math.max(-85, Math.min(85, lat));
+  const cosLat = Math.max(0.15, Math.cos((clampedLat * Math.PI) / 180));
+  const metersPerPx = Math.max(0.1, scaleKm * 10);
+  const zoom = Math.log2((78271.517 * cosLat) / metersPerPx);
+  return Math.max(minZoom, Math.min(maxZoom, zoom));
+}
 
 /**
  * Internal feature flag for Esri World Imagery satellite basemap + client tile cache.
@@ -116,7 +136,7 @@ export class TerrainMapController {
   constructor(
     container: string | HTMLElement,
     initialCenter: [number, number] = [-122.4194, 37.7749],
-    initialZoom = 11.8,
+    initialZoom = computeZoomForScaleKm(initialCenter[1], DEFAULT_FLIGHT_SCALE_KM),
     onFollowChange?: (following: boolean) => void
   ) {
     this.targetZoom = initialZoom;
@@ -204,7 +224,12 @@ export class TerrainMapController {
     });
   }
 
-  public jumpToLocation(lng: number, lat: number, zoom = 11.8, bearing = 0): void {
+  public jumpToLocation(
+    lng: number,
+    lat: number,
+    zoom = computeZoomForScaleKm(lat, DEFAULT_FLIGHT_SCALE_KM),
+    bearing = 0
+  ): void {
     this.targetZoom = zoom;
     this.map.jumpTo({ center: [lng, lat], zoom, bearing });
   }
@@ -224,7 +249,7 @@ export class TerrainMapController {
       filter: ['==', ['geometry-type'], 'Polygon'],
       paint: {
         'fill-color': '#22c55e',
-        'fill-opacity': 0.22,
+        'fill-opacity': HOME_TERRITORY_FILL_OPACITY,
       },
     });
 
@@ -292,7 +317,7 @@ export class TerrainMapController {
         filter: ['==', ['geometry-type'], 'Polygon'],
         paint: {
           'fill-color': '#ef4444',
-          'fill-opacity': 0.2,
+          'fill-opacity': REMOTE_TERRITORY_FILL_OPACITY,
         },
       });
 

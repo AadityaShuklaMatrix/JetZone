@@ -3,10 +3,14 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   buildEsriImageryTileUrl,
+  computeZoomForScaleKm,
+  DEFAULT_FLIGHT_SCALE_KM,
   ENABLE_SATELLITE_MAP_FEATURE,
   ESRI_WORLD_IMAGERY_ATTRIBUTION,
+  HOME_TERRITORY_FILL_OPACITY,
   isSatelliteMapFeatureEnabled,
   loadSavedMapTheme,
+  REMOTE_TERRITORY_FILL_OPACITY,
 } from '../src/mapController';
 import {
   isCacheableSatelliteTileUrl,
@@ -97,5 +101,23 @@ describe('Esri World Imagery & Client Tile Cache', () => {
     expect(swCode).toContain("if (req.method !== 'GET') return;");
     expect(swCode).toContain('World_Imagery');
     expect(swCode).toContain('trimTileCache');
+  });
+
+  it('starts at 3 km metric scale across latitudes and keeps hexagon fills subtle/transparent', () => {
+    expect(DEFAULT_FLIGHT_SCALE_KM).toBe(3);
+    expect(HOME_TERRITORY_FILL_OPACITY).toBeGreaterThan(0);
+    expect(HOME_TERRITORY_FILL_OPACITY).toBeLessThanOrEqual(0.14);
+    expect(REMOTE_TERRITORY_FILL_OPACITY).toBeGreaterThan(0);
+    expect(REMOTE_TERRITORY_FILL_OPACITY).toBeLessThanOrEqual(0.14);
+
+    // MapLibre ScaleControl (maxWidth=120px) rounds maxMeters down to 1/2/3/5 * 10^k.
+    // For 3 km, 120px must span strictly [3000m, 5000m) at every latitude.
+    for (const lat of [0, 18.0, 37.7749, 51.5074, -33.8688]) {
+      const z = computeZoomForScaleKm(lat, DEFAULT_FLIGHT_SCALE_KM);
+      const metersPerPx = (78271.517 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, z);
+      const maxMeters120Px = metersPerPx * 120;
+      expect(maxMeters120Px).toBeGreaterThanOrEqual(3000);
+      expect(maxMeters120Px).toBeLessThan(5000);
+    }
   });
 });
