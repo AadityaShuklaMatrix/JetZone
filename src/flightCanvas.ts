@@ -4,6 +4,11 @@ import {
   CRUISE_SPEED_KMH,
   JetState,
 } from './flightModel';
+import {
+  AircraftRole,
+  AircraftSkinDefinition,
+  resolveAircraftSkin,
+} from './aircraftCatalog';
 import type { Bullet } from './weapons';
 
 const CANVAS_FONT_FAMILY =
@@ -23,6 +28,8 @@ export interface RenderJetItem {
   muzzleFlashSec: number;
   hitFlashSec: number;
   boostIgnitionSec?: number;
+  aircraftId?: string;
+  skinId?: string;
 }
 
 export interface HitEffect {
@@ -42,6 +49,70 @@ export interface TargetingOverlayState {
 
 const FRUSTUM_MARGIN_PX = 120;
 const MAX_TEXT_WIDTH_CACHE = 512;
+const SPRITE_BAKE_PX = 128;
+
+interface CachedAircraftSprite {
+  ready: boolean;
+  body: HTMLCanvasElement | null;
+  shadow: HTMLCanvasElement | null;
+  hitFlash: HTMLCanvasElement | null;
+}
+
+function bakeTintedSprite(
+  img: HTMLImageElement,
+  fillStyle: string
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = SPRITE_BAKE_PX;
+  c.height = SPRITE_BAKE_PX;
+  const g = c.getContext('2d');
+  if (!g) return null;
+  g.drawImage(img, 0, 0, SPRITE_BAKE_PX, SPRITE_BAKE_PX);
+  g.globalCompositeOperation = 'source-in';
+  g.fillStyle = fillStyle;
+  g.fillRect(0, 0, SPRITE_BAKE_PX, SPRITE_BAKE_PX);
+  return c;
+}
+
+class AircraftSpriteCache {
+  private readonly entries = new Map<string, CachedAircraftSprite>();
+
+  public get(aircraftId: string, skin: AircraftSkinDefinition): CachedAircraftSprite {
+    const key = `${aircraftId}:${skin.id}`;
+    const existing = this.entries.get(key);
+    if (existing) return existing;
+
+    const entry: CachedAircraftSprite = {
+      ready: false,
+      body: null,
+      shadow: null,
+      hitFlash: null,
+    };
+    this.entries.set(key, entry);
+
+    if (typeof Image === 'undefined' || typeof document === 'undefined') {
+      return entry;
+    }
+
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      const bodyCanvas = document.createElement('canvas');
+      bodyCanvas.width = SPRITE_BAKE_PX;
+      bodyCanvas.height = SPRITE_BAKE_PX;
+      const g = bodyCanvas.getContext('2d');
+      if (!g) return;
+      g.drawImage(img, 0, 0, SPRITE_BAKE_PX, SPRITE_BAKE_PX);
+      entry.body = bodyCanvas;
+      entry.shadow = bakeTintedSprite(img, '#0a121e');
+      entry.hitFlash = bakeTintedSprite(img, '#ffffff');
+      entry.ready = true;
+    };
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(skin.svg)}`;
+    return entry;
+  }
+}
 
 export class FlightCanvasOverlay {
   private canvas: HTMLCanvasElement;
@@ -51,6 +122,7 @@ export class FlightCanvasOverlay {
   private height = 0;
   private readonly jetPath: Path2D | null;
   private readonly textWidthCache = new Map<string, number>();
+  private readonly spriteCache = new AircraftSpriteCache();
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -218,13 +290,29 @@ export class FlightCanvasOverlay {
     isTargetingSelected: boolean,
     nowMs: number
   ): void {
-    const { jet, isOwned, isMain, label, muzzleFlashSec, hitFlashSec, boostIgnitionSec = 0 } = item;
+    const {
+      jet,
+      isOwned,
+      isMain,
+      label,
+      muzzleFlashSec,
+      hitFlashSec,
+      boostIgnitionSec = 0,
+      aircraftId,
+      skinId,
+    } = item;
     const pos = project(jet.lng, jet.lat);
 
     // Skip off-screen jet bodies, shadows, health bars, and pills
     if (!this.isOnScreen(pos.x, pos.y)) {
       return;
     }
+
+    const role: AircraftRole = !isOwned ? 'enemy' : isMain ? 'main' : 'wingman';
+    const { aircraft, skin } = resolveAircraftSkin(aircraftId, skinId, role);
+    const sprite = this.spriteCache.get(aircraft.id, skin);
+    const spriteSize = aircraft.renderSizePx;
+    const halfSprite = spriteSize * 0.5;
 
     const ignitionFx =
       jet.flying && boostIgnitionSec > 0 ? computeAfterburnerIgnitionEffect(boostIgnitionSec) : null;
@@ -241,18 +329,23 @@ export class FlightCanvasOverlay {
     ctx.translate(pos.x + shadowDx, pos.y + shadowDy);
     ctx.rotate(screenAngleRad);
     ctx.scale(bankScaleX * shadowScale, shadowScale);
-    ctx.fillStyle = jet.flying ? 'rgba(15, 23, 42, 0.34)' : 'rgba(15, 23, 42, 0.45)';
-    if (this.jetPath) {
-      ctx.fill(this.jetPath);
+    if (sprite.ready && sprite.shadow) {
+      ctx.globalAlpha = jet.flying ? 0.34 : 0.45;
+      ctx.drawImage(sprite.shadow, -halfSprite, -halfSprite, spriteSize, spriteSize);
     } else {
-      this.drawJetPath(ctx);
-      ctx.fill();
+      ctx.fillStyle = jet.flying ? 'rgba(15, 23, 42, 0.34)' : 'rgba(15, 23, 42, 0.45)';
+      if (this.jetPath) {
+        ctx.fill(this.jetPath);
+      } else {
+        this.drawJetPath(ctx);
+        ctx.fill();
+      }
     }
     ctx.restore();
 
     // Subtle halo under the active main jet or green repair pulse while landed and repairing
     if (!jet.flying && jet.hp < jet.maxHp) {
-      const pulse = 20 + Math.sin(nowMs * 0.01) * 4;
+      const pulse = 24 + Math.sin(nowMs * 0.01) * 4;
       ctx.save();
       ctx.beginPath();
       ctx.arc(pos.x, pos.y, pulse, 0, Math.PI * 2);
@@ -263,9 +356,9 @@ export class FlightCanvasOverlay {
     } else if (isOwned && isMain && !isTargetingSelected) {
       ctx.save();
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, 24, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
-      ctx.lineWidth = 1.5;
+      ctx.arc(pos.x, pos.y, 28, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.36)';
+      ctx.lineWidth = 1.4;
       ctx.stroke();
       ctx.restore();
     }
@@ -283,17 +376,17 @@ export class FlightCanvasOverlay {
     if (ignitionFx && ignitionFx.active) {
       const a = ignitionFx.flashAlpha;
       const flashR = 14 + (1 - a) * 20;
-      const burstGrad = ctx.createRadialGradient(0, 21, 1, 0, 22, flashR);
+      const burstGrad = ctx.createRadialGradient(0, 17, 1, 0, 19, flashR);
       burstGrad.addColorStop(0, `rgba(255, 255, 255, ${(a * 0.98).toFixed(3)})`);
       burstGrad.addColorStop(0.28, `rgba(125, 211, 252, ${(a * 0.92).toFixed(3)})`);
       burstGrad.addColorStop(0.62, `rgba(249, 115, 22, ${(a * 0.78).toFixed(3)})`);
       burstGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
       ctx.fillStyle = burstGrad;
       ctx.beginPath();
-      ctx.arc(0, 22, flashR, 0, Math.PI * 2);
+      ctx.arc(0, 19, flashR, 0, Math.PI * 2);
       ctx.fill();
 
-      // Expanding exhaust shockwave ring traveling rearward from the nozzle
+      // Expanding exhaust shockwave ring traveling rearward from the nozzles
       ctx.save();
       ctx.beginPath();
       ctx.ellipse(
@@ -323,7 +416,7 @@ export class FlightCanvasOverlay {
       ctx.lineWidth = Math.max(0.8, 2.0 * a);
       ctx.stroke();
 
-      // 6 crisp rearward plasma/spark streaks fanning out from the exhaust nozzle
+      // 6 crisp rearward plasma/spark streaks fanning out from the exhaust
       ctx.lineCap = 'round';
       ctx.strokeStyle = `rgba(253, 186, 116, ${(a * 0.88).toFixed(3)})`;
       ctx.lineWidth = Math.max(1, 2.2 * a);
@@ -332,99 +425,99 @@ export class FlightCanvasOverlay {
         const innerDist = 4 + ignitionFx.progress * 10;
         const outerDist = 14 + ignitionFx.progress * 26 + (i % 2) * 5;
         ctx.beginPath();
-        ctx.moveTo(Math.sin(spread) * innerDist, 19 + Math.cos(spread) * innerDist);
-        ctx.lineTo(Math.sin(spread) * outerDist, 19 + Math.cos(spread) * outerDist);
+        ctx.moveTo(Math.sin(spread) * innerDist, 16 + Math.cos(spread) * innerDist);
+        ctx.lineTo(Math.sin(spread) * outerDist, 16 + Math.cos(spread) * outerDist);
         ctx.stroke();
       }
       ctx.restore();
     }
 
-    // Exhaust glow / afterburner cone when flying
+    // Exhaust glow / afterburner cones anchored to each aircraft nozzle
     if (jet.flying) {
+      const nozzles = aircraft.nozzles;
       if (jet.boostPhase === 'boosting') {
         const pulse = 1 + Math.sin(nowMs * 0.045) * 0.14;
-        const flameLen = 36 * pulse;
-        const flameGrad = ctx.createLinearGradient(0, 18, 0, 18 + flameLen);
-        flameGrad.addColorStop(0, 'rgba(224, 242, 254, 0.98)');
-        flameGrad.addColorStop(0.32, 'rgba(56, 189, 248, 0.92)');
-        flameGrad.addColorStop(0.68, 'rgba(249, 115, 22, 0.85)');
-        flameGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+        const flameLen = 30 * pulse;
+        const halfW = nozzles.length > 1 ? 3.2 : 4.5;
+        for (let n = 0; n < nozzles.length; n++) {
+          const nz = nozzles[n];
+          const flameGrad = ctx.createLinearGradient(nz.x, nz.y, nz.x, nz.y + flameLen);
+          flameGrad.addColorStop(0, 'rgba(224, 242, 254, 0.98)');
+          flameGrad.addColorStop(0.32, 'rgba(56, 189, 248, 0.92)');
+          flameGrad.addColorStop(0.68, 'rgba(249, 115, 22, 0.85)');
+          flameGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
 
-        ctx.fillStyle = flameGrad;
-        ctx.beginPath();
-        ctx.moveTo(-4.5, 18);
-        ctx.lineTo(4.5, 18);
-        ctx.lineTo(0, 18 + flameLen);
-        ctx.closePath();
-        ctx.fill();
+          ctx.fillStyle = flameGrad;
+          ctx.beginPath();
+          ctx.moveTo(nz.x - halfW, nz.y);
+          ctx.lineTo(nz.x + halfW, nz.y);
+          ctx.lineTo(nz.x, nz.y + flameLen);
+          ctx.closePath();
+          ctx.fill();
+        }
 
-        const halo = ctx.createRadialGradient(0, 22, 2, 0, 26, 20);
-        halo.addColorStop(0, 'rgba(251, 146, 60, 0.7)');
+        const halo = ctx.createRadialGradient(0, 20, 2, 0, 24, 22);
+        halo.addColorStop(0, 'rgba(251, 146, 60, 0.65)');
         halo.addColorStop(1, 'rgba(251, 146, 60, 0)');
         ctx.fillStyle = halo;
         ctx.beginPath();
-        ctx.arc(0, 24, 20, 0, Math.PI * 2);
+        ctx.arc(0, 22, 22, 0, Math.PI * 2);
         ctx.fill();
       } else {
-        const glowRadius = jet.boostPhase === 'cooldown' ? 7 : 11;
-        const glow = ctx.createRadialGradient(0, 20, 1, 0, 22, glowRadius);
-        glow.addColorStop(0, isOwned ? 'rgba(56, 189, 248, 0.9)' : 'rgba(248, 113, 113, 0.9)');
-        glow.addColorStop(0.5, 'rgba(251, 146, 60, 0.45)');
-        glow.addColorStop(1, 'rgba(251, 146, 60, 0)');
-        ctx.fillStyle = glow;
-        ctx.beginPath();
-        ctx.arc(0, 21, glowRadius, 0, Math.PI * 2);
-        ctx.fill();
+        const glowRadius = jet.boostPhase === 'cooldown' ? 5.5 : 8.5;
+        for (let n = 0; n < nozzles.length; n++) {
+          const nz = nozzles[n];
+          const glow = ctx.createRadialGradient(nz.x, nz.y + 2, 0.8, nz.x, nz.y + 3, glowRadius);
+          glow.addColorStop(0, isOwned ? 'rgba(56, 189, 248, 0.9)' : 'rgba(248, 113, 113, 0.9)');
+          glow.addColorStop(0.5, 'rgba(251, 146, 60, 0.45)');
+          glow.addColorStop(1, 'rgba(251, 146, 60, 0)');
+          ctx.fillStyle = glow;
+          ctx.beginPath();
+          ctx.arc(nz.x, nz.y + 3, glowRadius, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
 
-    ctx.fillStyle =
-      hitFlashSec > 0
-        ? '#ffffff'
-        : isOwned
-          ? isMain
-            ? '#e2e8f0'
-            : '#cbd5e1'
-          : '#fecaca';
-    ctx.lineWidth = hitFlashSec > 0 ? 2 : 1.5;
-    ctx.strokeStyle = hitFlashSec > 0 ? '#ef4444' : isOwned ? '#0f172a' : '#7f1d1d';
-    if (this.jetPath) {
-      ctx.fill(this.jetPath);
-      ctx.stroke(this.jetPath);
+    if (sprite.ready && sprite.body) {
+      ctx.drawImage(sprite.body, -halfSprite, -halfSprite, spriteSize, spriteSize);
+      if (hitFlashSec > 0 && sprite.hitFlash) {
+        ctx.save();
+        ctx.globalAlpha = 0.85;
+        ctx.drawImage(sprite.hitFlash, -halfSprite, -halfSprite, spriteSize, spriteSize);
+        ctx.restore();
+      }
     } else {
-      this.drawJetPath(ctx);
-      ctx.fill();
-      ctx.stroke();
+      ctx.fillStyle =
+        hitFlashSec > 0
+          ? '#ffffff'
+          : isOwned
+            ? isMain
+              ? '#e2e8f0'
+              : '#cbd5e1'
+            : '#fecaca';
+      ctx.lineWidth = hitFlashSec > 0 ? 2 : 1.5;
+      ctx.strokeStyle = hitFlashSec > 0 ? '#ef4444' : isOwned ? '#0f172a' : '#7f1d1d';
+      if (this.jetPath) {
+        ctx.fill(this.jetPath);
+        ctx.stroke(this.jetPath);
+      } else {
+        this.drawJetPath(ctx);
+        ctx.fill();
+        ctx.stroke();
+      }
     }
-
-    // Wing accent stripes
-    ctx.strokeStyle = isOwned ? (isMain ? '#0284c7' : '#38bdf8') : '#dc2626';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-14, 7);
-    ctx.lineTo(-6, 2);
-    ctx.moveTo(14, 7);
-    ctx.lineTo(6, 2);
-    ctx.stroke();
-
-    // Cockpit canopy
-    ctx.fillStyle = isOwned ? '#38bdf8' : '#ef4444';
-    ctx.beginPath();
-    ctx.ellipse(0, -6, 2.5, 6.2, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 1;
-    ctx.stroke();
 
     // Brief nose muzzle flash when firing
     if (jet.flying && muzzleFlashSec > 0) {
-      const flash = ctx.createRadialGradient(0, -24, 1, 0, -24, 12);
+      const muzzleY = aircraft.noseOffsetY - 2;
+      const flash = ctx.createRadialGradient(0, muzzleY, 1, 0, muzzleY, 12);
       flash.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
       flash.addColorStop(0.45, isOwned ? 'rgba(253, 224, 71, 0.9)' : 'rgba(248, 113, 113, 0.92)');
       flash.addColorStop(1, 'rgba(249, 115, 22, 0)');
       ctx.fillStyle = flash;
       ctx.beginPath();
-      ctx.arc(0, -24, 12, 0, Math.PI * 2);
+      ctx.arc(0, muzzleY, 12, 0, Math.PI * 2);
       ctx.fill();
     }
 

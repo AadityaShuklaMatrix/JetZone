@@ -1,6 +1,11 @@
 import maplibregl, { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { NetTerritory } from './netProtocol';
+import {
+  MAP_TILE_CACHE_SIZE,
+  MAP_TILE_CACHE_ZOOM_LEVELS,
+  PredictiveTilePrefetcher,
+} from './tilePrefetcher';
 
 export type CameraOrientationMode = 'nose-up' | 'north-up';
 export type MapVisualTheme = 'satellite' | 'tactical';
@@ -144,6 +149,8 @@ export class TerrainMapController {
   private pendingOwnedTerritories: NetTerritory[] = [];
   private pendingRemoteTerritories: NetTerritory[] = [];
   private onFollowChange?: (following: boolean) => void;
+  private readonly tilePrefetcher = new PredictiveTilePrefetcher();
+  private tileTemplatesDiscovered = false;
 
   constructor(
     container: string | HTMLElement,
@@ -166,7 +173,8 @@ export class TerrainMapController {
       bearing: 0,
       attributionControl: false,
       fadeDuration: 0,
-      maxTileCacheSize: 200,
+      maxTileCacheSize: MAP_TILE_CACHE_SIZE,
+      maxTileCacheZoomLevels: MAP_TILE_CACHE_ZOOM_LEVELS,
       dragPan: true,
       dragRotate: true,
       keyboard: false,
@@ -184,6 +192,7 @@ export class TerrainMapController {
       }
       this.ensureTerritoryLayers();
       this.loaded = true;
+      void this.discoverVectorTileTemplates();
       if (this.pendingOwnedTerritories.length > 0) {
         this.renderOwnedTerritories(this.pendingOwnedTerritories);
       }
@@ -780,6 +789,56 @@ export class TerrainMapController {
 
   public onRender(cb: () => void): void {
     this.map.on('render', cb);
+  }
+
+  private async discoverVectorTileTemplates(): Promise<void> {
+    if (this.tileTemplatesDiscovered) return;
+    this.tileTemplatesDiscovered = true;
+    try {
+      const sources = this.map.getStyle()?.sources;
+      if (!sources) return;
+      for (const src of Object.values(sources)) {
+        if (!src || src.type !== 'vector') continue;
+        if (Array.isArray(src.tiles) && src.tiles.length > 0) {
+          this.tilePrefetcher.setTileUrlTemplates(src.tiles);
+          return;
+        }
+        if (typeof src.url === 'string' && src.url.startsWith('http')) {
+          const res = await fetch(src.url, { mode: 'cors', credentials: 'omit' });
+          if (!res.ok) continue;
+          const tileJson = (await res.json()) as { tiles?: unknown };
+          if (Array.isArray(tileJson.tiles)) {
+            const urls = tileJson.tiles.filter((u): u is string => typeof u === 'string');
+            if (urls.length > 0) {
+              this.tilePrefetcher.setTileUrlTemplates(urls);
+              return;
+            }
+          }
+        }
+      }
+    } catch {
+      // Non-critical optimization: never break map rendering if TileJSON discovery fails
+    }
+  }
+
+  public prefetchAhead(
+    lat: number,
+    lng: number,
+    headingDeg: number,
+    speedKmh: number,
+    nowMs: number
+  ): void {
+    if (!this.loaded) return;
+    this.tilePrefetcher.maybePrefetch(
+      {
+        lat,
+        lng,
+        headingDeg,
+        speedKmh,
+        zoom: this.map.getZoom(),
+      },
+      nowMs
+    );
   }
 
   public setFlightCamera(lng: number, lat: number, bearingDeg: number, zoom?: number): boolean {

@@ -1,16 +1,45 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
   <defs>
-    <linearGradient id="bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0f172a" />
-      <stop offset="100%" stop-color="#020617" />
+    <linearGradient id="bg" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0b1f16"/>
+      <stop offset="100%" stop-color="#040d09"/>
     </linearGradient>
-    <linearGradient id="jet" x1="32" y1="10" x2="32" y2="54" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#e0f2fe" />
-      <stop offset="55%" stop-color="#38bdf8" />
-      <stop offset="100%" stop-color="#0284c7" />
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#91a9b9"/>
+      <stop offset=".35" stop-color="#f1f6f8"/>
+      <stop offset=".65" stop-color="#dce7ed"/>
+      <stop offset="1" stop-color="#829aaa"/>
+    </linearGradient>
+    <linearGradient id="wing" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eaf2f6"/>
+      <stop offset="1" stop-color="#829aa9"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a9f1ff"/>
+      <stop offset=".5" stop-color="#3289a8"/>
+      <stop offset="1" stop-color="#173d58"/>
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#bg)" stroke="#38bdf8" stroke-opacity="0.55" stroke-width="2.5" />
-  <circle cx="32" cy="32" r="22" stroke="#38bdf8" stroke-opacity="0.18" stroke-width="1.5" />
-  <path d="M32 10L36.5 25.4L52.6 36.6L51.7 40.7L36.1 35.9L35 47.7L42.1 52L41.4 55L32 52.4L22.6 55L21.9 52L29 47.7L27.9 35.9L12.3 40.7L11.4 36.6L27.5 25.4L32 10Z" fill="url(#jet)" />
+
+  <rect x="4" y="4" width="120" height="120" rx="24" fill="url(#bg)" stroke="#39ff88" stroke-opacity="0.55" stroke-width="4"/>
+
+  <g transform="translate(10.24 10.24) scale(0.84)" stroke="#142b39" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M61 35 L48 42 L5 82 L8 89 L48 79 L55 76 L50 103 L57 108 L64 96 L71 108 L78 103 L73 76 L80 79 L120 89 L123 82 L80 42 L67 35 Z" fill="url(#wing)"/>
+    <path d="M48 46 L15 80 L47 71 L58 54 Z" fill="#d0e0e8" stroke="#718d9e" stroke-width="1.2"/>
+    <path d="M80 46 L113 80 L81 71 L70 54 Z" fill="#d0e0e8" stroke="#718d9e" stroke-width="1.2"/>
+    <path d="M27 73 L43 61 L46 65 L32 77 Z" fill="#35b9d5" stroke="none"/>
+    <path d="M101 73 L85 61 L82 65 L96 77 Z" fill="#35b9d5" stroke="none"/>
+    <path d="M57 87 L40 107 L45 111 L62 101 L66 101 L83 111 L88 107 L71 87 Z" fill="#9eb2bf"/>
+    <path d="M51 54 L46 91 L54 98 L60 61 Z" fill="#829aa9"/>
+    <path d="M77 54 L82 91 L74 98 L68 61 Z" fill="#829aa9"/>
+    <path d="M64 7 C61 13 60 23 59 34 L54 58 L56 87 L61 109 L64 121 L67 109 L72 87 L74 58 L69 34 C68 23 67 13 64 7 Z" fill="url(#body)"/>
+    <path d="M64 13 L64 110" stroke="#ffffff" stroke-width="1.3" opacity=".75" fill="none"/>
+    <path d="M64 27 C58 35 57 43 59 53 L64 61 L69 53 C71 43 70 35 64 27 Z" fill="url(#glass)" stroke="#274b60" stroke-width="1.5"/>
+    <path d="M61 38 Q62 33 64 31" stroke="#d9f8ff" stroke-width="2" fill="none"/>
+    <path d="M59 67 L64 72 L69 67" fill="none" stroke="#718999" stroke-width="1"/>
+    <path d="M59 79 L64 83 L69 79" fill="none" stroke="#718999" stroke-width="1"/>
+    <path d="M64 7 L61.5 14 L64 18 L66.5 14 Z" fill="#ffffff" stroke="#7d929f" stroke-width=".8"/>
+    <path d="M49 94 L53 101 L57 98 L55 91 Z" fill="#263c49"/>
+    <path d="M79 94 L75 101 L71 98 L73 91 Z" fill="#263c49"/>
+  </g>
 </svg>

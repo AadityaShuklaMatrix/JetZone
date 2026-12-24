@@ -2084,6 +2084,15 @@ function frame(nowMs: number): void {
     });
   }
   const mapCenter = mapController.getCenter();
+  if (main) {
+    mapController.prefetchAhead(
+      main.jet.lat,
+      main.jet.lng,
+      main.jet.headingDeg,
+      main.jet.flying ? main.jet.speedKmh : 0,
+      nowMs
+    );
+  }
   worldMinimap.render(frameMinimapBuf, mapController.getBounds(), mapCenter.lat, mapCenter.lng, nowMs);
 
   if (targetingJetId && cursorScreen) {

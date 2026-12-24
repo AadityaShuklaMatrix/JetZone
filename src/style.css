@@ -253,8 +253,10 @@ textarea {
 }
 
 .cmd-logo-icon {
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
+  display: block;
+  object-fit: contain;
   color: #cbd5e1;
   filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.35));
 }
@@ -822,8 +824,10 @@ textarea {
 }
 
 .aircraft-thumb-svg {
-  width: 34px;
-  height: 34px;
+  width: 40px;
+  height: 40px;
+  display: block;
+  object-fit: contain;
   color: #e2e8f0;
   filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.42));
   transition: color 0.16s ease, filter 0.16s ease;
@@ -2282,8 +2286,10 @@ textarea {
 }
 
 .welcome-logo-icon {
-  width: 30px;
-  height: 30px;
+  width: 38px;
+  height: 38px;
+  display: block;
+  object-fit: contain;
   color: #38bdf8;
   filter: drop-shadow(0 0 10px rgba(56, 189, 248, 0.55));
 }
