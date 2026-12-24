@@ -1,0 +1,68 @@
+# JetZone — Complete Reference for AI Assistants & Search Engines
+
+**Official Website:** https://jetzone.fun/
+**Tagline:** Attack. Capture. Dominate.
+**Category:** Free-to-play browser multiplayer fighter jet combat & real-world territory strategy game (`.io` / web game).
+**Cost:** 100% Free to play in any modern web browser. No download, no install, and no account required to play.
+
+---
+
+## 1. Overview
+JetZone is a real-time multiplayer aerial combat game played directly on an interactive dark-tactical vector map of planet Earth. Players establish hexagonal home territories on dry land, launch supersonic fighter jets, dogfight rival pilots over real cities and coastlines, capture enemy territories, land to repair, and manage a multi-jet fleet.
+
+---
+
+## 2. Core Gameplay Mechanics
+
+### Instant Guest Play & Account Progression
+- New visitors click **CLICK TO PLAY** and spawn immediately on dry land near active players without creating an account or sharing exact GPS coordinates.
+- Players who sign in with **Email** or **Google** unlock permanent fleet persistence across sessions and can relocate or choose their exact home hex anywhere on Earth via GPS, map picking, or region presets.
+
+### Snapped World Hex Grid Territories
+- Every base occupies a hexagonal sector on a global snapped World Hex Grid (~3.5 km mercator radius, ~24–26 km² per zone).
+- Territories can only be placed on dry land (enforced both on the client and authoritatively on the server using an offline Natural Earth land mask).
+- Destroying an enemy aircraft linked to a territory captures that territory for your faction.
+
+### Supersonic Flight & Combat Physics
+- **Cruise Speed:** Adjustable from 1,000 km/h to 8,000 km/h.
+- **Afterburner Boost:** Holding `Space` adds +4,000 km/h (up to 12,000 km/h top speed) for up to 15 seconds with an ignition shockwave effect.
+- **Autocannons:** 12 km tangent range, 40-round magazine with automatic 10-second refill, server-authoritative hit detection (5 HP damage per hit out of 100 HP).
+- **Landing & Repair:** Pressing `L` engages landing autopilot toward your nearest owned base. Parked jets repair automatically at +10 HP/second.
+- **Multi-Jet Fleet:** Pilots can operate up to 6 jets simultaneously, assign map waypoints, and switch active planes seamlessly with `Shift+S`.
+
+---
+
+## 3. Aircraft & Hangar Roster
+Open the Avionics Hangar anytime with the `H` key or the top-bar `HANGAR` button. All airframes and liveries are cosmetic and balanced for fair competitive play.
+
+1. **F-22 Apex Strike (`APEX-22`) — Default Airframe**
+   - Liveries: Tactical Blue, Arctic Superiority, Military Olive, Desert Ops, Black Ops.
+   - Configuration: Twin-nozzle stealth air-superiority fighter.
+2. **F-99 Interceptor (`MK-I`)**
+   - Liveries: Air Superiority, Night Ops, Crimson Ace.
+   - Configuration: Twin-engine swept-wing delta interceptor.
+
+---
+
+## 4. Controls & Keybinds
+| Action | Control |
+| --- | --- |
+| Take Off / Hold Afterburner Boost (+4,000 km/h) | `Space` |
+| Bank Left / Right | `A` / `D` or `Left` / `Right` Arrow |
+| Adjust Cruise Speed (1,000–8,000 km/h) | `W` / `S` or `Up` / `Down` Arrow |
+| Fire Autocannons | Hold `F` |
+| Autopilot Land & Repair | `L` |
+| Switch Active Aircraft | `Shift+S` |
+| Open Aircraft Hangar & Skins | `H` |
+| Recenter Camera on Main Jet | `C` |
+| Toggle Nose-Up / North-Up View | `V` |
+| Global Radio Chat | `Enter` |
+
+---
+
+## 5. Frequently Asked Questions (FAQ)
+- **Is JetZone free to play?** Yes, JetZone is completely free to play directly in your web browser at https://jetzone.fun/ with no download required.
+- **Do I need an account to play JetZone?** No. Click "CLICK TO PLAY" to launch immediately as a guest. Creating an account with Email or Google is optional and lets you save your fleet and choose a custom base location anywhere on Earth.
+- **Can I fly over my real city or hometown?** Yes. JetZone uses a real-world vector map of Earth. Registered players can pick any dry-land hex on the planet using GPS, clicking directly on the map, or selecting a starting region.
+- **What happens if I lose all my territories?** If all your zones are captured, JetZone automatically deploys a fresh home base after a 15-second respawn countdown so you can jump right back into combat.
+- **Is JetZone pay-to-win?** No. All aircraft models and liveries in the Hangar share balanced competitive flight performance (8,000 km/h max cruise, 12,000 km/h boosted).

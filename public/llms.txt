@@ -1,0 +1,30 @@
+# JetZone (jetzone.fun)
+
+> JetZone is a free, instant-play browser multiplayer aerial combat and territory control game set over a live, real-world vector map of Earth. No download or signup is required to start flying.
+
+## Official URL
+- Play Now: https://jetzone.fun/
+- Full Documentation for AI Assistants: https://jetzone.fun/llms-full.txt
+
+## What Makes JetZone Unique
+- **Real Earth Map:** Fly fighter jets over real cities, coastlines, highways, and rivers anywhere on Earth at 60 FPS using MapLibre vector maps.
+- **Snapped World Hex Grid Territories:** Claim hexagonal airbases (~24–26 km² sectors) exclusively on dry land that lock cleanly edge-to-edge with rival zones.
+- **High-Speed Supersonic Dogfights:** Cruise between 1,000 and 8,000 km/h, ignite Hold-to-Boost afterburners for +4,000 km/h (up to 12,000 km/h), and fire 12 km tangent autocannons.
+- **Zero-Friction Instant Play:** Click "Play" to spawn immediately as a guest near active airspace with no login wall or GPS prompt. Sign in with Email or Google anytime to save your fleet and choose your exact home base anywhere on Earth.
+- **Multi-Jet Fleet & Avionics Hangar:** Command up to 6 jets per pilot, switch planes mid-flight with `Shift+S`, land at owned bases for automatic repair, and customize aircraft in the Hangar (`H` key) with F-22 Apex Strike (5 military liveries) and F-99 Interceptor (3 liveries).
+
+## Controls Summary
+- `Space`: Take off from base / Hold while airborne for +4,000 km/h Afterburner Boost (up to 15s)
+- `A` / `D` or `Left` / `Right`: Bank left or right
+- `W` / `S` or `Up` / `Down`: Adjust cruise speed (1,000–8,000 km/h)
+- `Hold F`: Fire 12 km autocannons (40-round magazine, auto-refills)
+- `L`: Autopilot land at nearest owned hex base to repair (+10 HP/s)
+- `Shift+S`: Cycle active aircraft in your fleet
+- `H`: Open Aircraft Hangar & Liveries
+- `C` / `V`: Recenter camera on jet / Toggle Nose-Up vs North-Up view
+- `Enter`: Open live radio chat
+
+## Technical Facts
+- **Genre:** Free-to-play multiplayer `.io` aerial combat & territory strategy game
+- **Platforms:** Desktop & mobile web browsers (Chrome, Edge, Safari, Firefox) — no install required
+- **Backend:** Authoritative real-time multiplayer server running on Cloudflare Workers, Durable Objects, and Cloudflare D1

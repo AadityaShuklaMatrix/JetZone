@@ -1,0 +1,40 @@
+# JetZone (https://jetzone.fun) — Search & AI Crawler Rules
+# Allow search engines and AI search assistants to index public game info.
+# Block private API endpoints and real-time WebSocket upgrades.
+
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /ws
+
+User-agent: Googlebot
+Allow: /
+Disallow: /api/
+Disallow: /ws
+
+User-agent: Bingbot
+Allow: /
+Disallow: /api/
+Disallow: /ws
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /api/
+Disallow: /ws
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /api/
+Disallow: /ws
+
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /api/
+Disallow: /ws
+
+User-agent: Google-Extended
+Allow: /
+Disallow: /api/
+Disallow: /ws
+
+Sitemap: https://jetzone.fun/sitemap.xml

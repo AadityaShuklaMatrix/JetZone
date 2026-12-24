@@ -131,6 +131,33 @@ const respawnOverlay = document.getElementById('respawn-overlay')!;
 const respawnCountdownEl = document.getElementById('respawn-countdown')!;
 const sessionReplacedOverlay = document.getElementById('session-replaced-overlay')!;
 const btnResumeTab = document.getElementById('btn-resume-tab') as HTMLButtonElement;
+const intelModal = document.getElementById('intel-modal')!;
+const btnWelcomeIntel = document.getElementById('btn-welcome-intel') as HTMLButtonElement | null;
+const popOpenIntel = document.getElementById('pop-open-intel') as HTMLButtonElement | null;
+const btnIntelClose = document.getElementById('btn-intel-close') as HTMLButtonElement | null;
+const cmdSettingsPopover = document.getElementById('cmd-settings-popover');
+
+function isIntelModalOpen(): boolean {
+  return !intelModal.classList.contains('hidden');
+}
+
+function openIntelModal(): void {
+  cmdSettingsPopover?.classList.add('hidden');
+  intelModal.classList.remove('hidden');
+}
+
+function closeIntelModal(): void {
+  intelModal.classList.add('hidden');
+}
+
+btnWelcomeIntel?.addEventListener('click', openIntelModal);
+popOpenIntel?.addEventListener('click', openIntelModal);
+btnIntelClose?.addEventListener('click', closeIntelModal);
+intelModal.addEventListener('click', (e) => {
+  if (e.target === intelModal) {
+    closeIntelModal();
+  }
+});
 
 const ownedJets: LocalJet[] = [];
 let mainJetId: string | null = null;
@@ -1677,6 +1704,13 @@ window.addEventListener('keydown', (e) => {
 
   const key = e.key.toLowerCase();
   const main = getMainLocalJet();
+  if (key === 'escape' && isIntelModalOpen()) {
+    closeIntelModal();
+    return;
+  }
+  if (isIntelModalOpen()) {
+    return;
+  }
   if (key === 'escape' && hangarModal.isOpen()) {
     hangarModal.close();
   } else if (key === 'escape' && pickingBaseOnMap) {
