@@ -3760,6 +3760,7 @@ textarea {
   background: rgba(6, 12, 18, 0.97);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78), inset 0 0 0 1px rgba(57, 255, 136, 0.12);
   text-align: left;
+  user-select: text;
 }
 
 .intel-title {
@@ -3860,4 +3861,23 @@ textarea {
 .intel-faq dd {
   margin: 2px 0 0;
   color: #cbd5e1;
+}
+
+.intel-guide-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.intel-guide-links a {
+  color: #39ff88;
+  text-decoration: none;
+  border-bottom: 1px solid rgba(57, 255, 136, 0.35);
+  padding-bottom: 2px;
+}
+
+.intel-guide-links a:hover {
+  border-bottom-color: #39ff88;
 }

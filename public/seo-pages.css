@@ -1,0 +1,382 @@
+/* JetZone Static Guide Pages — Avionics HUD Theme (Zero WebGL, Instant Load) */
+:root {
+  --av-bg: #050c08;
+  --av-panel: #08150e;
+  --av-panel-alt: #0b1c12;
+  --av-green: #39ff88;
+  --av-green-soft: #9ce6b8;
+  --av-green-dim: rgba(57, 255, 136, 0.34);
+  --av-amber: #facc15;
+  --av-text: #e2f7ea;
+  --av-muted: #93b8a2;
+  --av-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Consolas, monospace;
+  --av-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  min-height: 100%;
+  background: var(--av-bg);
+  color: var(--av-text);
+  font-family: var(--av-sans);
+  line-height: 1.6;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+body {
+  background-image:
+    linear-gradient(rgba(57, 255, 136, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(57, 255, 136, 0.035) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+a {
+  color: var(--av-green);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: rgba(5, 12, 8, 0.94);
+  border-bottom: 1px solid var(--av-green-dim);
+  backdrop-filter: blur(8px);
+}
+
+.topbar-inner {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 12px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--av-mono);
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--av-green);
+  font-size: 16px;
+}
+
+.brand:hover {
+  text-decoration: none;
+}
+
+.brand img {
+  width: 28px;
+  height: 28px;
+  display: block;
+}
+
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-family: var(--av-mono);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.nav-links a {
+  color: var(--av-green-soft);
+}
+
+.nav-links a[aria-current='page'] {
+  color: var(--av-green);
+  border-bottom: 1px solid var(--av-green);
+  padding-bottom: 2px;
+}
+
+.play-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 18px;
+  background: var(--av-green);
+  color: #03150a !important;
+  font-family: var(--av-mono);
+  font-weight: 800;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  border: 1px solid var(--av-green);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.play-cta:hover {
+  text-decoration: none;
+  transform: translateY(-1px);
+  box-shadow: 0 0 18px rgba(57, 255, 136, 0.45);
+}
+
+.play-cta-lg {
+  padding: 14px 26px;
+  font-size: 14px;
+}
+
+.page-shell {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 36px 20px 64px;
+}
+
+.breadcrumb {
+  font-family: var(--av-mono);
+  font-size: 12px;
+  color: var(--av-muted);
+  margin-bottom: 18px;
+  letter-spacing: 0.06em;
+}
+
+.hero {
+  background: var(--av-panel);
+  border: 1px solid var(--av-green-dim);
+  border-left: 3px solid var(--av-green);
+  padding: 28px 26px;
+  margin-bottom: 28px;
+}
+
+.kicker {
+  font-family: var(--av-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--av-green);
+  margin-bottom: 8px;
+}
+
+h1 {
+  font-family: var(--av-mono);
+  font-size: clamp(24px, 3.6vw, 34px);
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  color: #f4fff8;
+  margin-bottom: 12px;
+}
+
+.hero-lead {
+  font-size: 15px;
+  color: var(--av-green-soft);
+  max-width: 740px;
+  margin-bottom: 20px;
+}
+
+.section-card {
+  background: var(--av-panel);
+  border: 1px solid var(--av-green-dim);
+  padding: 24px 26px;
+  margin-bottom: 22px;
+}
+
+h2 {
+  font-family: var(--av-mono);
+  font-size: 18px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--av-green);
+  margin-bottom: 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(57, 255, 136, 0.2);
+}
+
+h3 {
+  font-family: var(--av-mono);
+  font-size: 15px;
+  color: #f4fff8;
+  margin: 14px 0 6px;
+}
+
+p + p {
+  margin-top: 10px;
+}
+
+ul,
+ol {
+  padding-left: 20px;
+  margin-top: 8px;
+}
+
+li + li {
+  margin-top: 6px;
+}
+
+.controls-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  margin-top: 8px;
+}
+
+.controls-table th,
+.controls-table td {
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid rgba(57, 255, 136, 0.16);
+}
+
+.controls-table th {
+  font-family: var(--av-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--av-green);
+  background: rgba(57, 255, 136, 0.06);
+}
+
+kbd {
+  display: inline-block;
+  padding: 2px 7px;
+  font-family: var(--av-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--av-green);
+  background: rgba(57, 255, 136, 0.1);
+  border: 1px solid var(--av-green-dim);
+}
+
+.aircraft-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.aircraft-card {
+  background: var(--av-panel-alt);
+  border: 1px solid var(--av-green-dim);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.aircraft-stage {
+  background: radial-gradient(circle at center, rgba(57, 255, 136, 0.12), rgba(5, 12, 8, 0.92));
+  border: 1px solid rgba(57, 255, 136, 0.22);
+  height: 150px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+}
+
+.aircraft-stage img {
+  max-width: 116px;
+  max-height: 116px;
+  width: auto;
+  height: auto;
+}
+
+.aircraft-code {
+  font-family: var(--av-mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: var(--av-amber);
+  text-transform: uppercase;
+}
+
+.aircraft-name {
+  font-family: var(--av-mono);
+  font-size: 16px;
+  font-weight: 700;
+  color: #f4fff8;
+}
+
+.aircraft-desc {
+  font-size: 13px;
+  color: var(--av-muted);
+}
+
+.faq-item {
+  padding: 16px 0;
+  border-bottom: 1px solid rgba(57, 255, 136, 0.15);
+}
+
+.faq-item:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.faq-item h3 {
+  margin-top: 0;
+  color: var(--av-green-soft);
+}
+
+.cta-banner {
+  background: linear-gradient(135deg, rgba(57, 255, 136, 0.14), rgba(8, 21, 14, 0.96));
+  border: 1px solid var(--av-green);
+  padding: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin-top: 28px;
+}
+
+.cta-banner h2 {
+  border: none;
+  margin-bottom: 4px;
+  padding: 0;
+}
+
+.cta-banner p {
+  color: var(--av-green-soft);
+  font-size: 14px;
+}
+
+.site-footer {
+  margin-top: 40px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(57, 255, 136, 0.2);
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-family: var(--av-mono);
+  font-size: 12px;
+  color: var(--av-muted);
+}
+
+.footer-links {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+  .hero,
+  .section-card,
+  .cta-banner {
+    padding: 18px;
+  }
+
+  .controls-table th,
+  .controls-table td {
+    padding: 8px;
+    font-size: 13px;
+  }
+}

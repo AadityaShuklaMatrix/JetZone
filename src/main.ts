@@ -1,4 +1,9 @@
 import './style.css';
+import { enforceSiteLock } from './siteLock';
+
+if (!enforceSiteLock()) {
+  throw new Error('JetZone must be played at https://jetzone.fun/');
+}
 import {
   computeZoomForScaleKm,
   DEFAULT_FLIGHT_SCALE_KM,

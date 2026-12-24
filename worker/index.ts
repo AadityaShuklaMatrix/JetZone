@@ -17,6 +17,7 @@ import {
 } from '../server/gameWorld';
 import type { NetJetState, NetTerritory, ServerInfo } from '../src/netProtocol';
 import { D1AccountStore } from './d1AccountStore';
+import { withSecurityHeaders } from './securityHeaders';
 
 export interface Env extends AuthEnv {
   GAME_WORLD: DurableObjectNamespace<GameWorld>;
@@ -694,6 +695,7 @@ export default {
 
       return stub.fetch(request);
     }
-    return env.ASSETS.fetch(request);
+    const assetRes = await env.ASSETS.fetch(request);
+    return withSecurityHeaders(assetRes);
   },
 };

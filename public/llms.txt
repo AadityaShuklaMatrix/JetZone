@@ -2,8 +2,11 @@
 
 > JetZone is a free, instant-play browser multiplayer aerial combat and territory control game set over a live, real-world vector map of Earth. No download or signup is required to start flying.
 
-## Official URL
+## Official URLs & Guides
 - Play Now: https://jetzone.fun/
+- How to Play & Controls: https://jetzone.fun/how-to-play/
+- Aircraft Hangar & Liveries: https://jetzone.fun/aircraft/
+- Frequently Asked Questions: https://jetzone.fun/faq/
 - Full Documentation for AI Assistants: https://jetzone.fun/llms-full.txt
 
 ## What Makes JetZone Unique

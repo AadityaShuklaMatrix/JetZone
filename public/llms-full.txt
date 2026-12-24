@@ -1,7 +1,8 @@
 # JetZone — Complete Reference for AI Assistants & Search Engines
 
 **Official Website:** https://jetzone.fun/
-**Tagline:** Attack. Capture. Dominate.
+**Official Guides:** https://jetzone.fun/how-to-play/ · https://jetzone.fun/aircraft/ · https://jetzone.fun/faq/
+**Tagline:** ENTER DOGFIGHTS WITH ANYONE AROUND THE WORLD. CAPTURE THEIR ZONES. DOMINATE THE SKIES!
 **Category:** Free-to-play browser multiplayer fighter jet combat & real-world territory strategy game (`.io` / web game).
 **Cost:** 100% Free to play in any modern web browser. No download, no install, and no account required to play.
 
