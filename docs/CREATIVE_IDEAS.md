@@ -10,6 +10,8 @@ This document tracks creative gameplay, visual, and performance suggestions prop
 - [ ] **Mach Cone & Subtle Speed Lines Above 8,000 km/h:** Draw a crisp phosphor-green/cyan vapor shock cone around the jet nose and subtle HUD peripheral velocity ticks on the 60 FPS canvas when crossing `8,000+ km/h` (zero extra DOM nodes, pure canvas).
 - [ ] **Hex Grid Tactical Coordinate Labels (e.g. `HEX-42E-18N`):** Show each hex base's deterministic grid code in the active aircraft card and drop broadcasts so squads can call out sectors cleanly in radio chat.
 - [ ] **Adaptive Flight-Speed Map LOD (Supersonic Performance Mode):** Automatically hide minor road/highway label layers while flying above `5,000 km/h` (when pilots only need cities, coastlines, and bases) and fade them back in when slowing down or parked — cuts MapLibre symbol collision CPU cost during high-speed chases and dogfights.
+- [ ] **Predictive Forward Vector-Tile Prefetcher & Multi-Scale Warm Cache:** Predict the jet's path 3–8 seconds ahead (from heading + speed + current zoom) and silently prefetch upcoming OpenFreeMap vector tiles into the browser CacheStorage/HTTP cache alongside a larger MapLibre `maxTileCacheSize` (`512+`) and zoomed-out overview tiles (`z-2`, `z-4`) so fast supersonic flight and zoom-outs never hit blank tiles.
+- [ ] **Hangar — Aircraft Airframes, Skins & Designs:** Add a data-driven aircraft/skin registry (`src/aircraftCatalog.ts`), top-down SVG/PNG sprite + afterburner-anchor rendering in `src/flightCanvas.ts`, lightweight `aircraftId`/`skinId` sync on `NetJetState`, and persistent D1 loadout columns (`active_aircraft_id`, `active_skin_id`, `unlocked_cosmetics_json`) so players can customize their jets and see other pilots' skins live.
 
 ---
 

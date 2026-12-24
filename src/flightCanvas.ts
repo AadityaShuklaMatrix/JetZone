@@ -40,8 +40,6 @@ export interface TargetingOverlayState {
   cursorWorld: { lat: number; lng: number } | null;
 }
 
-const MAX_TRAIL_BUFFER = 128;
-const MIN_TRAIL_SCREEN_SEG_SQ = 9; // Skip sub-3px contrail segments
 const FRUSTUM_MARGIN_PX = 120;
 const MAX_TEXT_WIDTH_CACHE = 512;
 
@@ -52,8 +50,6 @@ export class FlightCanvasOverlay {
   private width = 0;
   private height = 0;
   private readonly jetPath: Path2D | null;
-  private readonly trailX = new Float32Array(MAX_TRAIL_BUFFER);
-  private readonly trailY = new Float32Array(MAX_TRAIL_BUFFER);
   private readonly textWidthCache = new Map<string, number>();
 
   constructor(canvas: HTMLCanvasElement) {
@@ -214,83 +210,6 @@ export class FlightCanvasOverlay {
     }
   }
 
-  private drawContrailRibbon(
-    ctx: CanvasRenderingContext2D,
-    jet: JetState,
-    headPos: ScreenPoint,
-    isOwned: boolean,
-    project: (lng: number, lat: number) => ScreenPoint
-  ): void {
-    const trail = jet.trail;
-    const rawLen = trail.length;
-    if (rawLen < 2) return;
-
-    // Single-pass projection into pre-allocated typed arrays with screen-space decimation (< 3 px skipped)
-    let count = 0;
-    let anyVisible = this.isOnScreen(headPos.x, headPos.y, 160);
-    const maxCopy = Math.min(rawLen, MAX_TRAIL_BUFFER - 1);
-    const startIdx = rawLen - maxCopy;
-
-    for (let i = startIdx; i < rawLen; i++) {
-      const pt = project(trail[i].lng, trail[i].lat);
-      if (count > 0) {
-        const dx = pt.x - this.trailX[count - 1];
-        const dy = pt.y - this.trailY[count - 1];
-        if (dx * dx + dy * dy < MIN_TRAIL_SCREEN_SEG_SQ) continue;
-      }
-      this.trailX[count] = pt.x;
-      this.trailY[count] = pt.y;
-      if (!anyVisible && this.isOnScreen(pt.x, pt.y, 80)) {
-        anyVisible = true;
-      }
-      count++;
-    }
-
-    // Anchor the ribbon head directly to the current live jet screen position (zero 1-frame gap)
-    if (count > 0) {
-      const dx = headPos.x - this.trailX[count - 1];
-      const dy = headPos.y - this.trailY[count - 1];
-      if (dx * dx + dy * dy >= 1) {
-        this.trailX[count] = headPos.x;
-        this.trailY[count] = headPos.y;
-        count++;
-      }
-    }
-
-    if (count < 2 || !anyVisible) return;
-
-    // 3-band tapered continuous polyline ribbon (3 draw calls total instead of 90)
-    const isBoosting = jet.boostPhase === 'boosting';
-    const rgb = isBoosting ? '253, 186, 116' : isOwned ? '255, 255, 255' : '254, 202, 202';
-    const maxAlpha = isBoosting ? 0.68 : isOwned ? 0.42 : 0.36;
-    const baseWidth = isBoosting ? 2.4 : 1.5;
-    const extraWidth = isBoosting ? 3.4 : 2.2;
-
-    const cut1 = Math.max(1, Math.floor(count * 0.36));
-    const cut2 = Math.max(cut1, Math.floor(count * 0.7));
-
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    const drawBand = (from: number, to: number, alphaScale: number, widthScale: number) => {
-      if (to <= from) return;
-      ctx.strokeStyle = `rgba(${rgb}, ${(maxAlpha * alphaScale).toFixed(3)})`;
-      ctx.lineWidth = baseWidth + extraWidth * widthScale;
-      ctx.beginPath();
-      ctx.moveTo(this.trailX[from], this.trailY[from]);
-      for (let i = from + 1; i <= to; i++) {
-        ctx.lineTo(this.trailX[i], this.trailY[i]);
-      }
-      ctx.stroke();
-    };
-
-    drawBand(0, cut1, 0.28, 0.25);
-    drawBand(cut1, cut2, 0.62, 0.6);
-    drawBand(cut2, count - 1, 1.0, 1.0);
-    ctx.restore();
-  }
-
   private drawSingleJet(
     ctx: CanvasRenderingContext2D,
     item: RenderJetItem,
@@ -301,11 +220,6 @@ export class FlightCanvasOverlay {
   ): void {
     const { jet, isOwned, isMain, label, muzzleFlashSec, hitFlashSec, boostIgnitionSec = 0 } = item;
     const pos = project(jet.lng, jet.lat);
-
-    // Contrail behind airborne jet (single-pass projected & frustum-culled)
-    if (jet.flying && jet.trail.length > 1) {
-      this.drawContrailRibbon(ctx, jet, pos, isOwned, project);
-    }
 
     // Skip off-screen jet bodies, shadows, health bars, and pills
     if (!this.isOnScreen(pos.x, pos.y)) {

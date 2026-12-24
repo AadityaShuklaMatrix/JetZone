@@ -224,7 +224,7 @@ function cycleMainJet(): boolean {
   mainJetId = next.id;
   targetingJetId = null;
   syncFlightControlsUI();
-  recenterOnJet();
+  recenterOnJet(undefined, true);
   hud.showToast(`✈ Switched to ${next.label}`);
   return true;
 }
@@ -236,7 +236,7 @@ const hud = new HudPanelsController({
     mainJetId = target.id;
     targetingJetId = null;
     syncFlightControlsUI();
-    recenterOnJet();
+    recenterOnJet(undefined, true);
   },
   onDeleteJet: (jetId) => {
     deleteParkedJet(jetId);
@@ -954,7 +954,7 @@ function sendLocalJetSnapshot(local: LocalJet, turnAxis: -1 | 0 | 1): void {
   local.lastSentThrottleKmh = Math.round(local.jet.throttleSpeedKmh);
 }
 
-function recenterOnJet(preferredZoom?: number): void {
+function recenterOnJet(preferredZoom?: number, preserveZoom = false): void {
   const main = getMainLocalJet();
   if (!main) return;
   const jet = main.jet;
@@ -969,11 +969,14 @@ function recenterOnJet(preferredZoom?: number): void {
   }
 
   const defaultZoom = computeZoomForScaleKm(jet.lat, DEFAULT_FLIGHT_SCALE_KM);
-  const endZoom = preferredZoom ?? (startZoom < defaultZoom - 0.5 ? defaultZoom : startZoom);
+  const endZoom = preserveZoom
+    ? startZoom
+    : (preferredZoom ?? (startZoom < defaultZoom - 0.5 ? defaultZoom : startZoom));
   const rawDip = Math.min(2.8, Math.max(1.2, Math.log2(distKm + 2) * 0.45));
   const minPeakZoom = 4.0;
   const midZoom = (startZoom + endZoom) * 0.5;
-  const zoomDip = distKm < 0.2 ? 0 : Math.max(0.8, Math.min(rawDip, midZoom - minPeakZoom));
+  const zoomDip =
+    preserveZoom || distKm < 0.2 ? 0 : Math.max(0.8, Math.min(rawDip, midZoom - minPeakZoom));
   const durationSec = Math.min(1.1, Math.max(0.55, 0.55 + Math.log10(distKm + 1) * 0.18));
 
   recenterAnim = {
@@ -1242,7 +1245,7 @@ function selectMainJet(local: LocalJet): void {
   mainJetId = local.id;
   syncFlightControlsUI();
   if (mapController.isFollowing()) {
-    recenterOnJet();
+    recenterOnJet(undefined, true);
   }
 }
 
