@@ -30,6 +30,11 @@ export interface AccountStore {
   findAccountByGoogleSub(googleSub: string): Promise<UserAccount | null>;
   createAccount(params: CreateAccountParams): Promise<UserAccount>;
   promoteGuestAccount(userId: string, params: PromoteGuestParams): Promise<UserAccount | null>;
+  updateAccountLoadout(
+    userId: string,
+    aircraftId: string,
+    skinId: string
+  ): Promise<UserAccount | null>;
   createSession(tokenHash: string, userId: string, expiresAtMs: number): Promise<void>;
   getAccountBySessionHash(tokenHash: string, nowMs: number): Promise<UserAccount | null>;
   deleteSession(tokenHash: string): Promise<void>;
@@ -80,6 +85,13 @@ export function createWorldAccountStore(world: GameWorldCore): AccountStore {
     },
     async promoteGuestAccount(userId: string, params: PromoteGuestParams): Promise<UserAccount | null> {
       return world.promoteGuestAccount(userId, params);
+    },
+    async updateAccountLoadout(
+      userId: string,
+      aircraftId: string,
+      skinId: string
+    ): Promise<UserAccount | null> {
+      return world.updateAccountLoadout(userId, aircraftId, skinId);
     },
     async createSession(tokenHash: string, userId: string, expiresAtMs: number): Promise<void> {
       world.createSession(tokenHash, userId, expiresAtMs);

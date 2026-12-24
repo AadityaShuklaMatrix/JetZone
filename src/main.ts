@@ -47,7 +47,14 @@ import {
 import { MultiplayerClient } from './multiplayerClient';
 import { MinimapPoint, WorldMinimap } from './minimap';
 import { AuthModalController } from './authModal';
+import { HangarModalController } from './hangarModal';
 import { HudPanelsController } from './hudPanels';
+import {
+  DEFAULT_AIRCRAFT_ID,
+  DEFAULT_SKIN_ID,
+  getAircraftSkinImageUrl,
+  resolveAircraftSkin,
+} from './aircraftCatalog';
 import {
   extrapolateKinematicPose,
   MAIN_JET_SYNC_INTERVAL_MS,
@@ -63,6 +70,8 @@ interface LocalJet {
   id: string;
   label: string;
   parentTerritoryId: string;
+  aircraftId: string;
+  skinId: string;
   jet: JetState;
   gun: GunState;
   hitFlashSec: number;
@@ -81,6 +90,8 @@ interface RemoteJet {
   ownerCallsign: string;
   parentTerritoryId: string;
   label: string;
+  aircraftId?: string;
+  skinId?: string;
   jet: JetState;
   targetLat: number;
   targetLng: number;
@@ -142,6 +153,8 @@ let pendingUpgradeBasePrompt = false;
 let respawnCountdownSec = 0;
 let respawningInProgress = false;
 let currentUser: AuthUser | null = null;
+let activeAircraftId = DEFAULT_AIRCRAFT_ID;
+let activeSkinId = DEFAULT_SKIN_ID;
 let serverOnlineCount = 0;
 
 let cursorScreen: ScreenPoint | null = null;
@@ -256,6 +269,13 @@ const hud = new HudPanelsController({
       next === 'satellite' ? '🛰 Switched to Esri Satellite Imagery' : '🗺 Switched to Tactical Vector Map'
     );
   },
+  onOpenHangar: () => {
+    if (!currentUser) {
+      hud.showToast('Click to Play or sign in to open the Hangar');
+      return;
+    }
+    hangarModal.open();
+  },
   onSignOut: () => {
     void authModal.signOut();
   },
@@ -308,8 +328,60 @@ function openSpawnModal(mode: 'initial' | 'relocate'): void {
   spawnModal.classList.remove('hidden');
 }
 
+function applyActiveLoadoutLocally(aircraftId: string, skinId: string): void {
+  const resolved = resolveAircraftSkin(aircraftId, skinId, 'main');
+  activeAircraftId = resolved.aircraft.id;
+  activeSkinId = resolved.skin.id;
+  for (const local of ownedJets) {
+    local.aircraftId = activeAircraftId;
+    local.skinId = activeSkinId;
+  }
+  hud.setActiveAircraftIcon(getAircraftSkinImageUrl(resolved.skin));
+  hangarModal.setEquippedLoadout(activeAircraftId, activeSkinId);
+}
+
+const hangarModal = new HangarModalController({
+  onEquipLoadout: async (aircraftId, skinId) => {
+    applyActiveLoadoutLocally(aircraftId, skinId);
+    if (mp.isConnected()) {
+      mp.sendSetLoadout(activeAircraftId, activeSkinId);
+    }
+    try {
+      const res = await fetch('/api/auth/loadout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ aircraftId: activeAircraftId, skinId: activeSkinId }),
+      });
+      if (!res.ok) {
+        hud.showToast('Loadout applied locally');
+        return true;
+      }
+      const data = (await res.json()) as { user?: AuthUser };
+      if (data.user && currentUser) {
+        currentUser = {
+          ...currentUser,
+          activeAircraftId: data.user.activeAircraftId,
+          activeSkinId: data.user.activeSkinId,
+        };
+      }
+      const { aircraft, skin } = resolveAircraftSkin(activeAircraftId, activeSkinId, 'main');
+      hud.showToast(`✈ Equipped ${aircraft.name} — ${skin.name}`, true);
+      return true;
+    } catch {
+      hud.showToast('Loadout applied locally');
+      return true;
+    }
+  },
+});
+
 const authModal = new AuthModalController({
   onAuthenticated: (user, meta) => {
+    if (user.activeAircraftId && user.activeSkinId) {
+      applyActiveLoadoutLocally(user.activeAircraftId, user.activeSkinId);
+    } else {
+      applyActiveLoadoutLocally(activeAircraftId, activeSkinId);
+    }
     const wasSameUserUpgrade = Boolean(
       currentUser && currentUser.id === user.id && currentUser.isGuest && !user.isGuest
     );
@@ -451,6 +523,8 @@ function upsertRemoteJet(net: NetJetState): void {
       ownerCallsign: net.ownerCallsign,
       parentTerritoryId: net.parentTerritoryId,
       label: `${net.ownerCallsign} • ${net.label}`,
+      aircraftId: net.aircraftId,
+      skinId: net.skinId,
       jet,
       targetLat: predicted.lat,
       targetLng: predicted.lng,
@@ -474,6 +548,8 @@ function upsertRemoteJet(net: NetJetState): void {
   existing.ownerCallsign = net.ownerCallsign;
   existing.parentTerritoryId = net.parentTerritoryId;
   existing.label = `${net.ownerCallsign} • ${net.label}`;
+  if (net.aircraftId) existing.aircraftId = net.aircraftId;
+  if (net.skinId) existing.skinId = net.skinId;
   existing.jet.flying = net.flying;
   existing.jet.landedTerritoryId = net.landedTerritoryId ?? null;
   existing.jet.pitStopTimerSec = net.pitStopTimerSec ?? null;
@@ -530,6 +606,8 @@ function hydrateLocalJetFromNet(net: NetJetState): LocalJet {
     id: net.id,
     label: net.label,
     parentTerritoryId: net.parentTerritoryId,
+    aircraftId: net.aircraftId ?? activeAircraftId,
+    skinId: net.skinId ?? activeSkinId,
     jet,
     gun: createGunState(),
     hitFlashSec: 0,
@@ -548,6 +626,9 @@ const mp = new MultiplayerClient({
     sessionReplacedOverlay.classList.add('hidden');
     serverOnlineCount = msg.onlineCount;
     hud.setPilotCallsign(msg.callsign);
+    if (msg.activeAircraftId && msg.activeSkinId) {
+      applyActiveLoadoutLocally(msg.activeAircraftId, msg.activeSkinId);
+    }
     if (msg.serverInfo) {
       const { edgeColo, doColo, doName, locationHint } = msg.serverInfo;
       const routeLabel =
@@ -821,6 +902,8 @@ const mp = new MultiplayerClient({
           id: sj.id,
           label: sj.label,
           parentTerritoryId: sj.parentTerritoryId,
+          aircraftId: sj.aircraftId ?? activeAircraftId,
+          skinId: sj.skinId ?? activeSkinId,
           jet: createParkedJet(sj.lat, sj.lng, sj.headingDeg, sj.parentTerritoryId),
           gun: createGunState(),
           hitFlashSec: 0,
@@ -878,6 +961,18 @@ const mp = new MultiplayerClient({
   onJetDeleted: (jetId) => {
     remoteJets.delete(jetId);
     syncLeaderboardNow();
+  },
+  onLoadoutUpdated: (playerId, aircraftId, skinId) => {
+    if (playerId === mp.playerId) {
+      applyActiveLoadoutLocally(aircraftId, skinId);
+      return;
+    }
+    for (const rj of remoteJets.values()) {
+      if (rj.ownerId === playerId) {
+        rj.aircraftId = aircraftId;
+        rj.skinId = skinId;
+      }
+    }
   },
   onPlayerLeft: (_playerId, onlineCount) => {
     serverOnlineCount = onlineCount;
@@ -938,6 +1033,8 @@ function serializeLocalJet(
     boostPhase: local.jet.boostPhase,
     boostTimerSec: local.jet.boostTimerSec,
     waypoint: local.jet.waypoint ? { ...local.jet.waypoint } : null,
+    aircraftId: local.aircraftId,
+    skinId: local.skinId,
     timestampMs: Date.now(),
   };
 }
@@ -1035,6 +1132,8 @@ function createOwnedJetAt(
     id: `${ownerPrefix}-j${num}`,
     label: `J${num}`,
     parentTerritoryId,
+    aircraftId: activeAircraftId,
+    skinId: activeSkinId,
     jet: createParkedJet(lat, lng, headingDeg, parentTerritoryId),
     gun: createGunState(),
     hitFlashSec: 0,
@@ -1578,11 +1677,24 @@ window.addEventListener('keydown', (e) => {
 
   const key = e.key.toLowerCase();
   const main = getMainLocalJet();
-  if (key === 'escape' && pickingBaseOnMap) {
+  if (key === 'escape' && hangarModal.isOpen()) {
+    hangarModal.close();
+  } else if (key === 'escape' && pickingBaseOnMap) {
     exitMapPickMode(true);
   } else if (key === 'escape' && targetingJetId) {
     targetingJetId = null;
     mapCanvas.style.cursor = '';
+  } else if (
+    key === 'h' &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    !e.repeat &&
+    currentUser &&
+    spawnModal.classList.contains('hidden')
+  ) {
+    e.preventDefault();
+    hangarModal.toggle();
   } else if (
     key === 's' &&
     e.shiftKey &&
@@ -1710,6 +1822,8 @@ function renderFlightOverlayNow(nowMs: number): void {
       muzzleFlashSec: local.gun.muzzleFlashSec,
       hitFlashSec: local.hitFlashSec,
       boostIgnitionSec: local.boostIgnitionSec,
+      aircraftId: local.aircraftId,
+      skinId: local.skinId,
     });
   }
   for (const rj of remoteJets.values()) {
@@ -1722,6 +1836,8 @@ function renderFlightOverlayNow(nowMs: number): void {
       muzzleFlashSec: rj.muzzleFlashSec,
       hitFlashSec: rj.hitFlashSec,
       boostIgnitionSec: rj.boostIgnitionSec,
+      aircraftId: rj.aircraftId,
+      skinId: rj.skinId,
     });
   }
 
@@ -2130,6 +2246,8 @@ requestAnimationFrame(frame);
       jet: main?.jet ?? null,
       mode: mapController.getMode(),
       following: mapController.isFollowing(),
+      activeAircraftId,
+      activeSkinId,
       fps: Math.round(currentFps),
     };
   },

@@ -412,6 +412,27 @@ export class GameWorld extends DurableObject<Env> {
       return new Response('ok');
     }
 
+    if (url.pathname === '/internal/loadout-updated' && request.method === 'POST') {
+      try {
+        const body = (await request.json()) as {
+          userId?: string;
+          aircraftId?: string;
+          skinId?: string;
+        };
+        if (
+          body &&
+          typeof body.userId === 'string' &&
+          typeof body.aircraftId === 'string' &&
+          typeof body.skinId === 'string'
+        ) {
+          this.world.updateAccountLoadout(body.userId, body.aircraftId, body.skinId);
+        }
+      } catch {
+        // Ignore malformed internal loadout sync
+      }
+      return new Response('ok');
+    }
+
     if (url.pathname === '/internal/disconnect' && request.method === 'POST') {
       try {
         const body = (await request.json()) as { userId?: string };
@@ -609,6 +630,13 @@ export default {
               body: JSON.stringify(account),
             });
           },
+          onLoadoutUpdated: async (userId, aircraftId, skinId) => {
+            await stub.fetch('https://internal/internal/loadout-updated', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ userId, aircraftId, skinId }),
+            });
+          },
           onDisconnectUser: async (userId) => {
             await stub.fetch('https://internal/internal/disconnect', {
               method: 'POST',
@@ -647,6 +675,8 @@ export default {
               authProvider: account.authProvider,
               nextJetSeq: account.nextJetSeq,
               status: account.status ?? 'active',
+              activeAircraftId: account.activeAircraftId,
+              activeSkinId: account.activeSkinId,
               createdAtMs: account.createdAtMs,
             })
           );

@@ -1,5 +1,6 @@
 import type { AccountStatus, AccountStore, CreateAccountParams, PromoteGuestParams } from '../server/accountStore';
 import { GUEST_IDLE_TTL_MS, type UserAccount } from '../server/gameWorld';
+import { DEFAULT_AIRCRAFT_ID, DEFAULT_SKIN_ID, isValidAircraftSkin } from '../src/aircraftCatalog';
 
 interface D1UserRow {
   id: string;
@@ -12,12 +13,15 @@ interface D1UserRow {
   status: string | null;
   status_reason: string | null;
   status_until_ms: number | null;
+  active_aircraft_id?: string | null;
+  active_skin_id?: string | null;
   created_at_ms: number;
   last_seen_ms: number | null;
 }
 
 export interface D1AccountStoreHooks {
   onAccountPromoted?: (account: UserAccount) => Promise<void> | void;
+  onLoadoutUpdated?: (userId: string, aircraftId: string, skinId: string) => Promise<void> | void;
   onDisconnectUser?: (userId: string) => Promise<void> | void;
 }
 
@@ -26,6 +30,9 @@ function rowToAccount(row: D1UserRow): UserAccount {
     row.status === 'muted' || row.status === 'suspended' || row.status === 'banned'
       ? row.status
       : 'active';
+  const rawAircraft = row.active_aircraft_id ?? DEFAULT_AIRCRAFT_ID;
+  const rawSkin = row.active_skin_id ?? DEFAULT_SKIN_ID;
+  const validLoadout = isValidAircraftSkin(rawAircraft, rawSkin);
   return {
     id: row.id,
     email: row.email,
@@ -42,6 +49,8 @@ function rowToAccount(row: D1UserRow): UserAccount {
     status,
     statusReason: row.status_reason ?? null,
     statusUntilMs: row.status_until_ms ?? null,
+    activeAircraftId: validLoadout ? rawAircraft : DEFAULT_AIRCRAFT_ID,
+    activeSkinId: validLoadout ? rawSkin : DEFAULT_SKIN_ID,
     createdAtMs: row.created_at_ms,
     lastSeenMs: row.last_seen_ms ?? row.created_at_ms,
   };
@@ -109,6 +118,8 @@ export class D1AccountStore implements AccountStore {
       status: 'active',
       statusReason: null,
       statusUntilMs: null,
+      activeAircraftId: DEFAULT_AIRCRAFT_ID,
+      activeSkinId: DEFAULT_SKIN_ID,
       createdAtMs: now,
       lastSeenMs: now,
     };
@@ -176,6 +187,34 @@ export class D1AccountStore implements AccountStore {
     const updated = await this.findAccountById(userId);
     if (updated && this.hooks.onAccountPromoted) {
       await this.hooks.onAccountPromoted(updated);
+    }
+    return updated;
+  }
+
+  public async updateAccountLoadout(
+    userId: string,
+    aircraftId: string,
+    skinId: string
+  ): Promise<UserAccount | null> {
+    if (!isValidAircraftSkin(aircraftId, skinId)) {
+      return null;
+    }
+    const now = Date.now();
+    const res = await this.db
+      .prepare(
+        `UPDATE users
+         SET active_aircraft_id = ?, active_skin_id = ?, last_seen_ms = ?
+         WHERE id = ?`
+      )
+      .bind(aircraftId, skinId, now, userId)
+      .run();
+
+    if ((res.meta?.changes ?? 0) !== 1) {
+      return null;
+    }
+    const updated = await this.findAccountById(userId);
+    if (updated && this.hooks.onLoadoutUpdated) {
+      await this.hooks.onLoadoutUpdated(userId, aircraftId, skinId);
     }
     return updated;
   }

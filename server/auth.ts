@@ -1,4 +1,5 @@
 import type { AuthMeResponse, AuthUser } from '../src/netProtocol';
+import { DEFAULT_AIRCRAFT_ID, DEFAULT_SKIN_ID, isValidAircraftSkin } from '../src/aircraftCatalog';
 import { createWorldAccountStore, isAccountBlocked, type AccountStore } from './accountStore';
 import { GameWorldCore, type UserAccount } from './gameWorld';
 
@@ -241,12 +242,17 @@ function jsonResponse(body: unknown, status = 200, extraHeaders?: Record<string,
 }
 
 function toAuthUser(account: UserAccount): AuthUser {
+  const rawAircraft = account.activeAircraftId ?? DEFAULT_AIRCRAFT_ID;
+  const rawSkin = account.activeSkinId ?? DEFAULT_SKIN_ID;
+  const valid = isValidAircraftSkin(rawAircraft, rawSkin);
   return {
     id: account.id,
     email: account.authProvider === 'guest' ? '' : account.email,
     callsign: account.callsign,
     authProvider: account.authProvider,
     isGuest: account.authProvider === 'guest',
+    activeAircraftId: valid ? rawAircraft : DEFAULT_AIRCRAFT_ID,
+    activeSkinId: valid ? rawSkin : DEFAULT_SKIN_ID,
   };
 }
 
@@ -622,6 +628,38 @@ export async function handleAuthRequest(
     headers.append('Set-Cookie', buildSessionCookie(rawToken, isHttps));
     headers.append('Set-Cookie', buildClearOAuthStateCookie(isHttps));
     return new Response(null, { status: 302, headers });
+  }
+
+  if (pathname === '/api/auth/loadout' && request.method === 'POST') {
+    if (!isAllowedOrigin(request, env)) {
+      return jsonResponse({ error: 'Forbidden origin' }, 403);
+    }
+    const found = await getSessionAccountFromCookie(request.headers.get('cookie'), store);
+    if (!found) {
+      return jsonResponse({ error: 'Authentication required' }, 401);
+    }
+    let body: { aircraftId?: unknown; skinId?: unknown };
+    try {
+      body = (await request.json()) as { aircraftId?: unknown; skinId?: unknown };
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON payload' }, 400);
+    }
+    if (
+      typeof body.aircraftId !== 'string' ||
+      typeof body.skinId !== 'string' ||
+      !isValidAircraftSkin(body.aircraftId, body.skinId)
+    ) {
+      return jsonResponse({ error: 'Invalid aircraft or skin selection' }, 400);
+    }
+    const updated = await store.updateAccountLoadout(
+      found.account.id,
+      body.aircraftId,
+      body.skinId
+    );
+    if (!updated) {
+      return jsonResponse({ error: 'Unable to update aircraft loadout' }, 400);
+    }
+    return jsonResponse({ ok: true, user: toAuthUser(updated) });
   }
 
   return jsonResponse({ error: 'Not found' }, 404);

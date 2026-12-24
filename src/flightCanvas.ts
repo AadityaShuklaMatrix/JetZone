@@ -7,6 +7,7 @@ import {
 import {
   AircraftRole,
   AircraftSkinDefinition,
+  getAircraftSkinImageUrl,
   resolveAircraftSkin,
 } from './aircraftCatalog';
 import type { Bullet } from './weapons';
@@ -49,7 +50,7 @@ export interface TargetingOverlayState {
 
 const FRUSTUM_MARGIN_PX = 120;
 const MAX_TEXT_WIDTH_CACHE = 512;
-const SPRITE_BAKE_PX = 128;
+const SPRITE_BAKE_PX = 160;
 
 interface CachedAircraftSprite {
   ready: boolean;
@@ -109,7 +110,7 @@ class AircraftSpriteCache {
       entry.hitFlash = bakeTintedSprite(img, '#ffffff');
       entry.ready = true;
     };
-    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(skin.svg)}`;
+    img.src = getAircraftSkinImageUrl(skin);
     return entry;
   }
 }

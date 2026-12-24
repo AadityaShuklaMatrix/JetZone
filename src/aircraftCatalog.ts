@@ -8,13 +8,18 @@ export interface NozzleAnchor {
 export interface AircraftSkinDefinition {
   id: string;
   name: string;
-  svg: string;
   accentColor: string;
+  /** Static public asset path (preferred for detailed SVGs so the JS bundle stays lean) */
+  assetUrl?: string;
+  /** Optional inline SVG source for programmatically recolored liveries */
+  svg?: string;
 }
 
 export interface AircraftDefinition {
   id: string;
   name: string;
+  code: string;
+  tagline: string;
   renderSizePx: number;
   noseOffsetY: number;
   nozzles: readonly NozzleAnchor[];
@@ -24,8 +29,8 @@ export interface AircraftDefinition {
   skins: ReadonlyMap<string, AircraftSkinDefinition>;
 }
 
-export const DEFAULT_AIRCRAFT_ID = 'interceptor-mk1';
-export const DEFAULT_SKIN_ID = 'arctic-cyan';
+export const DEFAULT_AIRCRAFT_ID = 'apex-strike';
+export const DEFAULT_SKIN_ID = 'tactical-blue';
 
 interface InterceptorPalette {
   bodyStops: readonly [string, string, string, string];
@@ -83,6 +88,72 @@ function buildInterceptorMk1Svg(p: InterceptorPalette): string {
 </svg>`;
 }
 
+// 512x512 high-detail military liveries (nose y=64 -> -21.75px, nozzles x=211.6/300.4 y=424 -> ±5.03px, +19.03px at 58px)
+const APEX_STRIKE_SKINS: ReadonlyMap<string, AircraftSkinDefinition> = new Map([
+  [
+    'tactical-blue',
+    {
+      id: 'tactical-blue',
+      name: 'Tactical Blue',
+      accentColor: '#12bde8',
+      assetUrl: '/assets/aircraft/apex-tactical-blue.svg',
+    },
+  ],
+  [
+    'arctic-superiority',
+    {
+      id: 'arctic-superiority',
+      name: 'Arctic Superiority',
+      accentColor: '#25bce8',
+      assetUrl: '/assets/aircraft/apex-arctic-superiority.svg',
+    },
+  ],
+  [
+    'military-olive',
+    {
+      id: 'military-olive',
+      name: 'Military Olive',
+      accentColor: '#d6c478',
+      assetUrl: '/assets/aircraft/apex-military-olive.svg',
+    },
+  ],
+  [
+    'desert-ops',
+    {
+      id: 'desert-ops',
+      name: 'Desert Operations',
+      accentColor: '#e9a853',
+      assetUrl: '/assets/aircraft/apex-desert-ops.svg',
+    },
+  ],
+  [
+    'black-ops',
+    {
+      id: 'black-ops',
+      name: 'Black Ops',
+      accentColor: '#ef4444',
+      assetUrl: '/assets/aircraft/apex-black-ops.svg',
+    },
+  ],
+]);
+
+const APEX_STRIKE: AircraftDefinition = {
+  id: 'apex-strike',
+  name: 'F-22 Apex Strike',
+  code: 'APEX-22',
+  tagline: 'Twin-engine air superiority frame with armored swept wings.',
+  renderSizePx: 58,
+  noseOffsetY: -22,
+  nozzles: [
+    { x: -5.0, y: 19.0 },
+    { x: 5.0, y: 19.0 },
+  ],
+  defaultSkinId: 'tactical-blue',
+  wingmanSkinId: 'arctic-superiority',
+  enemySkinId: 'black-ops',
+  skins: APEX_STRIKE_SKINS,
+};
+
 const INTERCEPTOR_SKINS: ReadonlyMap<string, AircraftSkinDefinition> = new Map([
   [
     'arctic-cyan',
@@ -90,6 +161,7 @@ const INTERCEPTOR_SKINS: ReadonlyMap<string, AircraftSkinDefinition> = new Map([
       id: 'arctic-cyan',
       name: 'Arctic Cyan',
       accentColor: '#35b9d5',
+      assetUrl: '/assets/aircraft/interceptor-mk1.svg',
       svg: buildInterceptorMk1Svg({
         bodyStops: ['#91a9b9', '#f1f6f8', '#dce7ed', '#829aaa'],
         wingStops: ['#eaf2f6', '#829aa9'],
@@ -157,21 +229,24 @@ const INTERCEPTOR_SKINS: ReadonlyMap<string, AircraftSkinDefinition> = new Map([
 // nose tip y=7 -> (7 - 64) * 0.421875 = -24.05
 // twin exhaust centers (53, 98) and (75, 98) -> (-4.64, 14.34) and (+4.64, 14.34)
 const INTERCEPTOR_MK1: AircraftDefinition = {
-  id: DEFAULT_AIRCRAFT_ID,
+  id: 'interceptor-mk1',
   name: 'F-99 Interceptor',
+  code: 'INT-99',
+  tagline: 'Lightweight swept-wing interceptor built for rapid dogfights.',
   renderSizePx: 54,
   noseOffsetY: -24,
   nozzles: [
     { x: -4.64, y: 14.5 },
     { x: 4.64, y: 14.5 },
   ],
-  defaultSkinId: DEFAULT_SKIN_ID,
+  defaultSkinId: 'arctic-cyan',
   wingmanSkinId: 'wingman-slate',
   enemySkinId: 'crimson-bandit',
   skins: INTERCEPTOR_SKINS,
 };
 
 const AIRCRAFT_CATALOG: ReadonlyMap<string, AircraftDefinition> = new Map([
+  [APEX_STRIKE.id, APEX_STRIKE],
   [INTERCEPTOR_MK1.id, INTERCEPTOR_MK1],
 ]);
 
@@ -180,7 +255,7 @@ export function getAircraftDefinition(aircraftId?: string): AircraftDefinition {
     const found = AIRCRAFT_CATALOG.get(aircraftId);
     if (found) return found;
   }
-  return INTERCEPTOR_MK1;
+  return APEX_STRIKE;
 }
 
 export function resolveAircraftSkin(
@@ -202,8 +277,16 @@ export function resolveAircraftSkin(
   const fallback =
     aircraft.skins.get(roleSkinId) ??
     aircraft.skins.get(aircraft.defaultSkinId) ??
-    INTERCEPTOR_SKINS.get(DEFAULT_SKIN_ID)!;
+    APEX_STRIKE_SKINS.get(DEFAULT_SKIN_ID)!;
   return { aircraft, skin: fallback };
+}
+
+export function getAircraftSkinImageUrl(skin: AircraftSkinDefinition): string {
+  if (skin.assetUrl) return skin.assetUrl;
+  if (skin.svg) {
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(skin.svg)}`;
+  }
+  return '/assets/aircraft/apex-tactical-blue.svg';
 }
 
 export function isValidAircraftSkin(aircraftId: string, skinId: string): boolean {

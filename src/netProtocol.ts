@@ -6,6 +6,8 @@ export interface AuthUser {
   callsign: string;
   authProvider: 'email' | 'google' | 'guest';
   isGuest: boolean;
+  activeAircraftId?: string;
+  activeSkinId?: string;
 }
 
 export interface AuthMeResponse {
@@ -45,6 +47,8 @@ export interface NetJetState {
   boostPhase: BoostPhase;
   boostTimerSec: number;
   waypoint: WaypointOrder | null;
+  aircraftId?: string;
+  skinId?: string;
   timestampMs: number;
 }
 
@@ -118,6 +122,11 @@ export type ClientMessage =
       jetId: string;
     }
   | {
+      type: 'SET_LOADOUT';
+      aircraftId: string;
+      skinId: string;
+    }
+  | {
       type: 'PING';
       clientTimeMs: number;
     }
@@ -146,6 +155,8 @@ export type ServerMessage =
       playerId: string;
       callsign: string;
       email: string;
+      activeAircraftId?: string;
+      activeSkinId?: string;
       serverTimeMs: number;
       onlineCount: number;
       serverInfo?: ServerInfo;
@@ -194,6 +205,12 @@ export type ServerMessage =
       type: 'JET_DELETED';
       jetId: string;
       ownerId: string;
+    }
+  | {
+      type: 'LOADOUT_UPDATED';
+      playerId: string;
+      aircraftId: string;
+      skinId: string;
     }
   | {
       type: 'PLAYER_LEFT';

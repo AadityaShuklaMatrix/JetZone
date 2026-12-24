@@ -29,6 +29,7 @@ export interface HudCallbacks {
   onRecenter: () => void;
   onToggleOrientation: () => void;
   onToggleMapTheme?: () => void;
+  onOpenHangar?: () => void;
   onSignOut: () => void;
   onGuestSave?: () => void;
   onAddWingman: () => void;
@@ -142,9 +143,11 @@ export class HudPanelsController {
   private readonly cmdCompassTape: HTMLElement;
   private readonly cmdClockTime: HTMLElement;
   private readonly cmdClockTz: HTMLElement;
+  private readonly btnCmdHangar: HTMLButtonElement | null;
   private readonly btnCmdSettings: HTMLButtonElement;
   private readonly btnCmdStats: HTMLButtonElement;
   private readonly cmdSettingsPopover: HTMLElement;
+  private readonly popOpenHangar: HTMLButtonElement | null;
   private readonly popRecenter: HTMLButtonElement;
   private readonly popToggleOrientation: HTMLButtonElement;
   private readonly popToggleMapTheme: HTMLButtonElement;
@@ -235,9 +238,11 @@ export class HudPanelsController {
     this.cmdCompassTape = document.getElementById('cmd-compass-tape')!;
     this.cmdClockTime = document.getElementById('cmd-clock-time')!;
     this.cmdClockTz = document.getElementById('cmd-clock-tz')!;
+    this.btnCmdHangar = document.getElementById('btn-cmd-hangar') as HTMLButtonElement | null;
     this.btnCmdSettings = document.getElementById('btn-cmd-settings') as HTMLButtonElement;
     this.btnCmdStats = document.getElementById('btn-cmd-stats') as HTMLButtonElement;
     this.cmdSettingsPopover = document.getElementById('cmd-settings-popover')!;
+    this.popOpenHangar = document.getElementById('pop-open-hangar') as HTMLButtonElement | null;
     this.popRecenter = document.getElementById('pop-recenter') as HTMLButtonElement;
     this.popToggleOrientation = document.getElementById('pop-toggle-orientation') as HTMLButtonElement;
     this.popToggleMapTheme = document.getElementById('pop-toggle-map-theme') as HTMLButtonElement;
@@ -316,6 +321,12 @@ export class HudPanelsController {
     this.footerServer.textContent = label;
     if (tooltip) {
       this.footerServer.title = tooltip;
+    }
+  }
+
+  setActiveAircraftIcon(imageUrl: string): void {
+    if (this.hudJetIcon instanceof HTMLImageElement && this.hudJetIcon.src !== imageUrl) {
+      this.hudJetIcon.src = imageUrl;
     }
   }
 
@@ -422,6 +433,19 @@ export class HudPanelsController {
     this.cmdCompassBtn.addEventListener('click', () => {
       this.cmdCompassBtn.blur();
       this.callbacks.onToggleOrientation();
+    });
+
+    this.btnCmdHangar?.addEventListener('click', () => {
+      this.cmdSettingsPopover.classList.add('hidden');
+      this.btnCmdSettings.classList.remove('active');
+      this.callbacks.onOpenHangar?.();
+      this.btnCmdHangar?.blur();
+    });
+
+    this.popOpenHangar?.addEventListener('click', () => {
+      this.cmdSettingsPopover.classList.add('hidden');
+      this.btnCmdSettings.classList.remove('active');
+      this.callbacks.onOpenHangar?.();
     });
 
     this.btnCmdSettings.addEventListener('click', (e) => {

@@ -115,6 +115,56 @@
       <button id="btn-cancel-map-pick" type="button" class="map-pick-cancel">Back</button>
     </div>
 
+    <!-- Avionics Aircraft Hangar & Livery Modal -->
+    <div id="hangar-modal" class="spawn-modal hangar-modal hidden" role="dialog" aria-modal="true" aria-label="Aircraft Hangar">
+      <div class="spawn-card hangar-card">
+        <div class="hangar-header">
+          <div>
+            <div class="hangar-kicker">TACTICAL LOADOUT BAY</div>
+            <div class="hangar-title">AIRCRAFT HANGAR</div>
+          </div>
+          <button id="btn-hangar-close" type="button" class="auth-close-btn" title="Close Hangar (Esc)" aria-label="Close Hangar">✕</button>
+        </div>
+
+        <div id="hangar-airframe-tabs" class="hangar-airframe-tabs" role="tablist" aria-label="Airframes"></div>
+
+        <div class="hangar-body">
+          <div class="hangar-preview-stage">
+            <div class="hangar-reticle-grid" aria-hidden="true"></div>
+            <div class="hangar-preview-badge">
+              <span id="hangar-preview-code" class="hangar-preview-code">APEX-22</span>
+              <span class="hangar-preview-class">COSMETIC · BALANCED</span>
+            </div>
+            <img id="hangar-preview-img" class="hangar-preview-img" src="/assets/aircraft/apex-tactical-blue.svg" alt="Aircraft preview" />
+            <div class="hangar-preview-footer">
+              <div class="hangar-preview-title-row">
+                <span id="hangar-preview-name" class="hangar-preview-name">F-22 APEX STRIKE</span>
+                <span class="hangar-preview-livery">
+                  <span id="hangar-preview-accent" class="hangar-skin-swatch"></span>
+                  <span id="hangar-preview-skin-name">TACTICAL BLUE</span>
+                </span>
+              </div>
+              <p id="hangar-preview-tagline" class="hangar-preview-tagline"></p>
+              <div class="hangar-specs-row">
+                <span>MAX <strong>8,000 KM/H</strong></span>
+                <span>BOOST <strong>12,000 KM/H</strong></span>
+                <span>NOZZLES <strong>TWIN</strong></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="hangar-livery-pane">
+            <div class="hangar-section-label">SELECT LIVERY / SKIN</div>
+            <div id="hangar-skin-grid" class="hangar-skin-grid"></div>
+            <div class="hangar-footer-actions">
+              <span id="hangar-status" class="hangar-status" aria-live="polite"></span>
+              <button id="btn-hangar-equip" type="button" class="gps-btn hangar-equip-btn">EQUIP LOADOUT</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <header class="cmd-bar" id="cmd-bar">
       <div class="cmd-left">
         <div class="cmd-brand">
@@ -155,6 +205,12 @@
         </div>
         <span class="cmd-divider" aria-hidden="true"></span>
         <div class="cmd-actions">
+          <button id="btn-cmd-hangar" class="cmd-hangar-btn" type="button" title="Open Aircraft Hangar &amp; Skins (H)" aria-label="Aircraft Hangar">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M10 2.4L12 7.5L17.6 12L17.2 13.8L11.7 12.2L11.3 15.8L13.8 17.2L13.5 18.2L10 17.1L6.5 18.2L6.2 17.2L8.7 15.8L8.3 12.2L2.8 13.8L2.4 12L8 7.5L10 2.4Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+            </svg>
+            <span>HANGAR</span>
+          </button>
           <button id="btn-cmd-settings" class="cmd-icon-btn" type="button" title="Quick Controls &amp; Keybinds" aria-label="Settings">
             <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
               <path d="M10 12.8A2.8 2.8 0 1 0 10 7.2a2.8 2.8 0 0 0 0 5.6Z" stroke="currentColor" stroke-width="1.6" />
@@ -181,17 +237,19 @@
     <div id="cmd-settings-popover" class="cmd-settings-popover hidden" role="dialog" aria-label="Quick Controls">
       <div class="cmd-pop-title">COCKPIT CONTROLS</div>
       <div class="cmd-pop-actions">
+        <button id="pop-open-hangar" type="button" class="cmd-pop-btn">✈ Aircraft Hangar &amp; Skins (H)</button>
         <button id="pop-recenter" type="button" class="cmd-pop-btn">◎ Center on Main Jet (C)</button>
         <button id="pop-toggle-orientation" type="button" class="cmd-pop-btn">▲ Toggle Nose-Up / North-Up (V)</button>
         <button id="pop-toggle-map-theme" type="button" class="cmd-pop-btn hidden">🛰 Map: Satellite (Esri)</button>
       </div>
       <div class="cmd-pop-keys">
         <div><span>Steer</span><kbd>A / D</kbd></div>
-        <div><span>Speed (1k–3k)</span><kbd>W / S</kbd></div>
+        <div><span>Speed (1k–8k)</span><kbd>W / S</kbd></div>
         <div><span>Fire Guns</span><kbd>Hold F</kbd></div>
         <div><span>+4,000 Boost</span><kbd>Hold Space</kbd></div>
         <div><span>Land &amp; Repair</span><kbd>L</kbd></div>
         <div><span>Switch Plane</span><kbd>Shift+S</kbd></div>
+        <div><span>Hangar / Skins</span><kbd>H</kbd></div>
       </div>
     </div>
 

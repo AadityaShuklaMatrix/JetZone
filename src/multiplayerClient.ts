@@ -19,6 +19,7 @@ export interface MultiplayerCallbacks {
   onJetRepair: (repair: NetJetRepairEvent) => void;
   onTerritoryCaptured: (capture: NetTerritoryCapturedEvent) => void;
   onJetDeleted: (jetId: string, ownerId: string) => void;
+  onLoadoutUpdated?: (playerId: string, aircraftId: string, skinId: string) => void;
   onPlayerLeft: (playerId: string, onlineCount: number) => void;
   onPlayerDespawned: (playerId: string) => void;
   onPingUpdate?: (rttMs: number | null) => void;
@@ -162,6 +163,9 @@ export class MultiplayerClient {
         case 'JET_DELETED':
           this.callbacks.onJetDeleted(msg.jetId, msg.ownerId);
           break;
+        case 'LOADOUT_UPDATED':
+          this.callbacks.onLoadoutUpdated?.(msg.playerId, msg.aircraftId, msg.skinId);
+          break;
         case 'PLAYER_LEFT':
           this.callbacks.onPlayerLeft(msg.playerId, msg.onlineCount);
           break;
@@ -242,6 +246,10 @@ export class MultiplayerClient {
 
   public sendDeleteJet(jetId: string): void {
     this.send({ type: 'DELETE_JET', jetId });
+  }
+
+  public sendSetLoadout(aircraftId: string, skinId: string): void {
+    this.send({ type: 'SET_LOADOUT', aircraftId, skinId });
   }
 
   public sendChat(text: string): void {

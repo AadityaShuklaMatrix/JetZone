@@ -12,6 +12,11 @@ import type {
 } from '../src/netProtocol';
 import { isLandCoordinate } from '../src/landMask';
 import { hexKey, latLngToHexAxial, snapToWorldHex } from '../src/hexGrid';
+import {
+  DEFAULT_AIRCRAFT_ID,
+  DEFAULT_SKIN_ID,
+  isValidAircraftSkin,
+} from '../src/aircraftCatalog';
 
 export interface ApproxGeoHint {
   lat: number;
@@ -31,6 +36,8 @@ export interface UserAccount {
   status?: 'active' | 'muted' | 'suspended' | 'banned';
   statusReason?: string | null;
   statusUntilMs?: number | null;
+  activeAircraftId?: string;
+  activeSkinId?: string;
   createdAtMs: number;
   lastSeenMs?: number;
 }
@@ -698,6 +705,8 @@ export class GameWorldCore {
       googleSub: params.googleSub ?? null,
       authProvider: params.authProvider,
       nextJetSeq: 2,
+      activeAircraftId: DEFAULT_AIRCRAFT_ID,
+      activeSkinId: DEFAULT_SKIN_ID,
       createdAtMs: now,
     };
     this.accounts.set(account.id, account);
@@ -772,6 +781,54 @@ export class GameWorldCore {
     }
 
     return account;
+  }
+
+  /**
+   * Authoritatively updates an account's active aircraft & livery skin in O(1)
+   * (catalog Map lookup), stamps all owned jets, persists, and broadcasts.
+   */
+  public updateAccountLoadout(
+    userId: string,
+    aircraftId: string,
+    skinId: string
+  ): UserAccount | null {
+    if (!isValidAircraftSkin(aircraftId, skinId)) {
+      return null;
+    }
+    const account = this.accounts.get(userId);
+    if (!account) return null;
+
+    account.activeAircraftId = aircraftId;
+    account.activeSkinId = skinId;
+    this.persistence.saveAccount(account);
+
+    for (const jet of this.jets.values()) {
+      if (jet.ownerId !== account.id) continue;
+      jet.aircraftId = aircraftId;
+      jet.skinId = skinId;
+      this.persistence.saveJet(jet);
+    }
+
+    this.broadcastAll({
+      type: 'LOADOUT_UPDATED',
+      playerId: account.id,
+      aircraftId,
+      skinId,
+    });
+
+    return account;
+  }
+
+  private getValidatedAccountLoadout(account: UserAccount): {
+    aircraftId: string;
+    skinId: string;
+  } {
+    const rawAircraft = account.activeAircraftId ?? DEFAULT_AIRCRAFT_ID;
+    const rawSkin = account.activeSkinId ?? DEFAULT_SKIN_ID;
+    if (isValidAircraftSkin(rawAircraft, rawSkin)) {
+      return { aircraftId: rawAircraft, skinId: rawSkin };
+    }
+    return { aircraftId: DEFAULT_AIRCRAFT_ID, skinId: DEFAULT_SKIN_ID };
   }
 
   /**
@@ -859,6 +916,8 @@ export class GameWorldCore {
     const merged: UserAccount = {
       ...account,
       nextJetSeq: Math.max(account.nextJetSeq, prev?.nextJetSeq ?? 2),
+      activeAircraftId: account.activeAircraftId ?? prev?.activeAircraftId ?? DEFAULT_AIRCRAFT_ID,
+      activeSkinId: account.activeSkinId ?? prev?.activeSkinId ?? DEFAULT_SKIN_ID,
     };
     this.accounts.set(merged.id, merged);
     this.accountsByEmail.set(merged.email.toLowerCase(), merged);
@@ -1026,11 +1085,14 @@ export class GameWorldCore {
     const suggestedSpawn =
       ownTerritories.length === 0 ? this.suggestGuestSpawn(userId, approxGeo) : undefined;
 
+    const loadout = this.getValidatedAccountLoadout(account);
     this.sendTo(socket, {
       type: 'WELCOME',
       playerId: account.id,
       callsign: account.callsign,
       email: account.email,
+      activeAircraftId: loadout.aircraftId,
+      activeSkinId: loadout.skinId,
       serverTimeMs: Date.now(),
       onlineCount: this.connected.size,
       ...(serverInfo ? { serverInfo } : {}),
@@ -1403,6 +1465,7 @@ export class GameWorldCore {
             flying && isFiniteNum(j.speedKmh)
               ? Math.max(0, Math.min(MAX_JET_SPEED_KMH, j.speedKmh))
               : 0;
+          const loadout = this.getValidatedAccountLoadout(account);
           const stamped: NetJetState = {
             id: j.id,
             ownerId: account.id,
@@ -1425,6 +1488,8 @@ export class GameWorldCore {
             boostPhase: 'ready',
             boostTimerSec: 15,
             waypoint: null,
+            aircraftId: loadout.aircraftId,
+            skinId: loadout.skinId,
             timestampMs: now,
           };
           this.jets.set(stamped.id, stamped);
@@ -1498,6 +1563,7 @@ export class GameWorldCore {
         }
       }
 
+      const loadout = this.getValidatedAccountLoadout(account);
       const stamped: NetJetState = {
         id: j.id,
         ownerId: account.id,
@@ -1517,6 +1583,8 @@ export class GameWorldCore {
         boostPhase,
         boostTimerSec,
         waypoint: flying ? j.waypoint ?? null : null,
+        aircraftId: loadout.aircraftId,
+        skinId: loadout.skinId,
         timestampMs: now,
       };
       this.jets.set(stamped.id, stamped);
@@ -1592,6 +1660,10 @@ export class GameWorldCore {
         jetId: jet.id,
         ownerId: account.id,
       });
+    } else if (msg.type === 'SET_LOADOUT') {
+      if (typeof msg.aircraftId !== 'string' || typeof msg.skinId !== 'string') return;
+      if (!isValidAircraftSkin(msg.aircraftId, msg.skinId)) return;
+      this.updateAccountLoadout(account.id, msg.aircraftId, msg.skinId);
     } else if (msg.type === 'PING') {
       if (!isFiniteNum(msg.clientTimeMs)) return;
       const sock = this.connected.get(userId);
@@ -1759,6 +1831,7 @@ export class GameWorldCore {
               const jetSeq = attacker.nextJetSeq++;
               this.persistence.saveAccount(attacker);
 
+              const attackerLoadout = this.getValidatedAccountLoadout(attacker);
               spawnedJet = {
                 id: `${attacker.id}-j${jetSeq}`,
                 ownerId: attacker.id,
@@ -1778,6 +1851,8 @@ export class GameWorldCore {
                 boostPhase: 'ready',
                 boostTimerSec: 15,
                 waypoint: null,
+                aircraftId: attackerLoadout.aircraftId,
+                skinId: attackerLoadout.skinId,
                 timestampMs: nowMs,
               };
               this.jets.set(spawnedJet.id, spawnedJet);
