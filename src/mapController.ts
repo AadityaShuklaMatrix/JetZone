@@ -99,7 +99,7 @@ export function saveMapTheme(theme: MapVisualTheme): void {
   }
 }
 
-// Heavy street-level layers not needed from fighter-jet altitude
+// Heavy street-level & label-collision layers not needed from fighter-jet altitude
 const CLUTTER_LAYER_PATTERNS = [
   'building',
   'poi',
@@ -111,6 +111,18 @@ const CLUTTER_LAYER_PATTERNS = [
   'service',
   'track',
   'rail_hatching',
+  'casing',
+  'road_minor',
+  'tunnel_minor',
+  'bridge_minor',
+  'road_link',
+  'tunnel_link',
+  'bridge_link',
+  'highway-name',
+  'road_label',
+  'motorway_junction',
+  'ferry',
+  'aeroway_taxiway',
 ];
 
 export function normalizeBearing(deg: number): number {
@@ -260,9 +272,8 @@ export class TerrainMapController {
       filter: ['==', ['geometry-type'], 'Polygon'],
       paint: {
         'line-color': '#39ff88',
-        'line-width': 6,
-        'line-opacity': 0.36,
-        'line-blur': 2.5,
+        'line-width': 5.5,
+        'line-opacity': 0.24,
       },
     });
 
@@ -328,9 +339,8 @@ export class TerrainMapController {
         filter: ['==', ['geometry-type'], 'Polygon'],
         paint: {
           'line-color': '#ff4d5a',
-          'line-width': 6,
-          'line-opacity': 0.34,
-          'line-blur': 3,
+          'line-width': 5.5,
+          'line-opacity': 0.22,
         },
       });
 
@@ -768,8 +778,12 @@ export class TerrainMapController {
     };
   }
 
-  public setFlightCamera(lng: number, lat: number, bearingDeg: number, zoom?: number): void {
-    if (this.pointerDownOnMap || performance.now() < this.wheelPauseUntilMs) return;
+  public onRender(cb: () => void): void {
+    this.map.on('render', cb);
+  }
+
+  public setFlightCamera(lng: number, lat: number, bearingDeg: number, zoom?: number): boolean {
+    if (this.pointerDownOnMap || performance.now() < this.wheelPauseUntilMs) return false;
     if (zoom !== undefined) {
       this.targetZoom = zoom;
       this.map.jumpTo({
@@ -783,6 +797,7 @@ export class TerrainMapController {
         bearing: bearingDeg,
       });
     }
+    return true;
   }
 
   public project(lng: number, lat: number): { x: number; y: number } {

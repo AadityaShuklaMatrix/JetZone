@@ -39,7 +39,7 @@ describe('weapons — strict ammo, fire-rate, and tangent bullet physics', () =>
     expect(gun.ammo).toBe(BULLET_MAX_AMMO - 2);
   });
 
-  it('keeps fired bullets on their original tangent heading even after the jet turns, and expires at 4 km', () => {
+  it('keeps fired bullets on their original tangent heading even after the jet turns, and expires at 12 km', () => {
     const gun = createGunState();
     const jet = createParkedJet(25.0, 55.0, 90, null);
     takeOffJet(jet);
@@ -62,8 +62,17 @@ describe('weapons — strict ammo, fire-rate, and tangent bullet physics', () =>
     expect(jet.headingDeg).not.toBeCloseTo(90, 0);
     expect(b.headingDeg).toBe(90);
 
-    // Step until bullet crosses 4 km max range (~3.43s at 4200 km/h)
-    for (let i = 0; i < 100; i++) {
+    // At 4,200 km/h, 12 km takes ~10.29s; after 5s (~5.8 km) bullet must still be active
+    for (let i = 0; i < 80; i++) {
+      stepGun(gun, jet, false, 0.05);
+    }
+    expect(BULLET_MAX_RANGE_KM).toBe(12);
+    expect(b.traveledKm).toBeGreaterThan(4.5);
+    expect(b.traveledKm).toBeLessThan(BULLET_MAX_RANGE_KM);
+    expect(gun.bullets).toHaveLength(1);
+
+    // Step until bullet crosses 12 km max range
+    for (let i = 0; i < 160; i++) {
       stepGun(gun, jet, false, 0.05);
     }
     expect(b.traveledKm).toBeGreaterThanOrEqual(BULLET_MAX_RANGE_KM);

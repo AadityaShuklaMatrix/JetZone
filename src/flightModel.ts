@@ -134,7 +134,32 @@ export function computeAfterburnerIgnitionEffect(remainingSec: number): Afterbur
 }
 
 const METERS_PER_DEG_LAT = 111_320;
-const MAX_TRAIL_POINTS = 90;
+export const MAX_TRAIL_POINTS = 48;
+/** Minimum movement (~55 m) before appending a new contrail vertex so high-FPS loops don't stack redundant points */
+const MIN_TRAIL_STEP_DEG_SQ = 0.0005 * 0.0005;
+
+/**
+ * Appends a contrail vertex using distance gating and object recycling (zero heap churn at cap).
+ */
+export function appendTrailPoint(trail: TrailPoint[], lat: number, lng: number): void {
+  const len = trail.length;
+  if (len > 0) {
+    const last = trail[len - 1];
+    const dLat = lat - last.lat;
+    const dLng = lng - last.lng;
+    if (dLat * dLat + dLng * dLng < MIN_TRAIL_STEP_DEG_SQ) {
+      return;
+    }
+  }
+  if (len >= MAX_TRAIL_POINTS) {
+    const recycled = trail.shift()!;
+    recycled.lat = lat;
+    recycled.lng = lng;
+    trail.push(recycled);
+  } else {
+    trail.push({ lat, lng });
+  }
+}
 
 export function wrapHeadingDeg(deg: number): number {
   const wrapped = ((deg % 360) + 360) % 360;
@@ -409,9 +434,6 @@ export function stepJet(
   jet.lat = nextLat;
   jet.lng = nextLng;
 
-  // Append trail point
-  jet.trail.push({ lat: jet.lat, lng: jet.lng });
-  if (jet.trail.length > MAX_TRAIL_POINTS) {
-    jet.trail.shift();
-  }
+  // Append distance-sampled trail point (reuses objects at capacity)
+  appendTrailPoint(jet.trail, jet.lat, jet.lng);
 }

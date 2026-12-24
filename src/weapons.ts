@@ -28,7 +28,7 @@ export const BULLET_MAX_AMMO = 40;
 export const BULLET_REFILL_AMOUNT = 10;
 export const BULLET_REFILL_INTERVAL_SEC = 10;
 export const BULLET_FIRE_INTERVAL_SEC = 0.12;
-export const BULLET_MAX_RANGE_KM = 4;
+export const BULLET_MAX_RANGE_KM = 12;
 export const BULLET_MIN_SPEED_KMH = 3000;
 
 const METERS_PER_DEG_LAT = 111_320;

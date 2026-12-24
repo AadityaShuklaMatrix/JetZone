@@ -40,21 +40,70 @@ export interface TargetingOverlayState {
   cursorWorld: { lat: number; lng: number } | null;
 }
 
+const MAX_TRAIL_BUFFER = 128;
+const MIN_TRAIL_SCREEN_SEG_SQ = 9; // Skip sub-3px contrail segments
+const FRUSTUM_MARGIN_PX = 120;
+const MAX_TEXT_WIDTH_CACHE = 512;
+
 export class FlightCanvasOverlay {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private dpr = 1;
   private width = 0;
   private height = 0;
+  private readonly jetPath: Path2D | null;
+  private readonly trailX = new Float32Array(MAX_TRAIL_BUFFER);
+  private readonly trailY = new Float32Array(MAX_TRAIL_BUFFER);
+  private readonly textWidthCache = new Map<string, number>();
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Could not acquire 2D context for flight canvas');
     this.ctx = ctx;
+    this.jetPath = this.createJetPath2D();
 
     this.resize();
     window.addEventListener('resize', this.resize);
+  }
+
+  private createJetPath2D(): Path2D | null {
+    if (typeof Path2D === 'undefined') return null;
+    const p = new Path2D();
+    p.moveTo(0, -21);
+    p.lineTo(3.5, -8);
+    p.lineTo(19, 6);
+    p.lineTo(19, 10);
+    p.lineTo(4.5, 6);
+    p.lineTo(9.5, 16);
+    p.lineTo(9.5, 19);
+    p.lineTo(3, 16.5);
+    p.lineTo(2, 19);
+    p.lineTo(-2, 19);
+    p.lineTo(-3, 16.5);
+    p.lineTo(-9.5, 19);
+    p.lineTo(-9.5, 16);
+    p.lineTo(-4.5, 6);
+    p.lineTo(-19, 10);
+    p.lineTo(-19, 6);
+    p.lineTo(-3.5, -8);
+    p.closePath();
+    return p;
+  }
+
+  private measurePillTextWidth(ctx: CanvasRenderingContext2D, text: string): number {
+    const cached = this.textWidthCache.get(text);
+    if (cached !== undefined) return cached;
+    const width = ctx.measureText(text).width;
+    if (this.textWidthCache.size >= MAX_TEXT_WIDTH_CACHE) {
+      this.textWidthCache.clear();
+    }
+    this.textWidthCache.set(text, width);
+    return width;
+  }
+
+  private isOnScreen(x: number, y: number, margin = FRUSTUM_MARGIN_PX): boolean {
+    return x >= -margin && x <= this.width + margin && y >= -margin && y <= this.height + margin;
   }
 
   private resize = (): void => {
@@ -73,7 +122,8 @@ export class FlightCanvasOverlay {
     project: (lng: number, lat: number) => ScreenPoint,
     targeting?: TargetingOverlayState,
     bullets: Bullet[] = [],
-    hitEffects: HitEffect[] = []
+    hitEffects: HitEffect[] = [],
+    nowMs: number = performance.now()
   ): void {
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -99,7 +149,8 @@ export class FlightCanvasOverlay {
     }
 
     // 1. Locked waypoint routes and 5 km orbit rings for owned jets
-    for (const item of jets) {
+    for (let i = 0; i < jets.length; i++) {
+      const item = jets[i];
       if (item.isOwned && item.jet.waypoint) {
         const pos = project(item.jet.lng, item.jet.lat);
         this.drawLockedWaypoint(ctx, item.jet, pos, project, item.isMain);
@@ -108,7 +159,13 @@ export class FlightCanvasOverlay {
 
     // 2. Live cursor targeting line for whichever owned jet is selected for waypoint lock
     if (targeting?.selectedJetId && targeting.cursorScreen) {
-      const selectedItem = jets.find((j) => j.id === targeting.selectedJetId);
+      let selectedItem: RenderJetItem | undefined;
+      for (let i = 0; i < jets.length; i++) {
+        if (jets[i].id === targeting.selectedJetId) {
+          selectedItem = jets[i];
+          break;
+        }
+      }
       if (selectedItem) {
         const pos = project(selectedItem.jet.lng, selectedItem.jet.lat);
         this.drawSelectionTargetingLine(
@@ -126,21 +183,25 @@ export class FlightCanvasOverlay {
       this.drawBullets(ctx, bullets, cameraBearingDeg, project);
     }
 
-    // 4. Draw remote jets first, then owned wingmen, then owned main jet on top
-    const ordered = [...jets].sort((a, b) => {
-      const rankA = !a.isOwned ? 0 : a.isMain ? 2 : 1;
-      const rankB = !b.isOwned ? 0 : b.isMain ? 2 : 1;
-      return rankA - rankB;
-    });
-
-    for (const item of ordered) {
-      this.drawSingleJet(
-        ctx,
-        item,
-        cameraBearingDeg,
-        project,
-        targeting?.selectedJetId === item.id
-      );
+    // 4. Zero-allocation 3-pass draw order: remote jets -> owned wingmen -> owned main jet on top
+    const selectedId = targeting?.selectedJetId ?? null;
+    for (let i = 0; i < jets.length; i++) {
+      const item = jets[i];
+      if (!item.isOwned) {
+        this.drawSingleJet(ctx, item, cameraBearingDeg, project, selectedId === item.id, nowMs);
+      }
+    }
+    for (let i = 0; i < jets.length; i++) {
+      const item = jets[i];
+      if (item.isOwned && !item.isMain) {
+        this.drawSingleJet(ctx, item, cameraBearingDeg, project, selectedId === item.id, nowMs);
+      }
+    }
+    for (let i = 0; i < jets.length; i++) {
+      const item = jets[i];
+      if (item.isOwned && item.isMain) {
+        this.drawSingleJet(ctx, item, cameraBearingDeg, project, selectedId === item.id, nowMs);
+      }
     }
 
     // 5. Hit sparks & explosion bursts on top
@@ -153,44 +214,106 @@ export class FlightCanvasOverlay {
     }
   }
 
+  private drawContrailRibbon(
+    ctx: CanvasRenderingContext2D,
+    jet: JetState,
+    headPos: ScreenPoint,
+    isOwned: boolean,
+    project: (lng: number, lat: number) => ScreenPoint
+  ): void {
+    const trail = jet.trail;
+    const rawLen = trail.length;
+    if (rawLen < 2) return;
+
+    // Single-pass projection into pre-allocated typed arrays with screen-space decimation (< 3 px skipped)
+    let count = 0;
+    let anyVisible = this.isOnScreen(headPos.x, headPos.y, 160);
+    const maxCopy = Math.min(rawLen, MAX_TRAIL_BUFFER - 1);
+    const startIdx = rawLen - maxCopy;
+
+    for (let i = startIdx; i < rawLen; i++) {
+      const pt = project(trail[i].lng, trail[i].lat);
+      if (count > 0) {
+        const dx = pt.x - this.trailX[count - 1];
+        const dy = pt.y - this.trailY[count - 1];
+        if (dx * dx + dy * dy < MIN_TRAIL_SCREEN_SEG_SQ) continue;
+      }
+      this.trailX[count] = pt.x;
+      this.trailY[count] = pt.y;
+      if (!anyVisible && this.isOnScreen(pt.x, pt.y, 80)) {
+        anyVisible = true;
+      }
+      count++;
+    }
+
+    // Anchor the ribbon head directly to the current live jet screen position (zero 1-frame gap)
+    if (count > 0) {
+      const dx = headPos.x - this.trailX[count - 1];
+      const dy = headPos.y - this.trailY[count - 1];
+      if (dx * dx + dy * dy >= 1) {
+        this.trailX[count] = headPos.x;
+        this.trailY[count] = headPos.y;
+        count++;
+      }
+    }
+
+    if (count < 2 || !anyVisible) return;
+
+    // 3-band tapered continuous polyline ribbon (3 draw calls total instead of 90)
+    const isBoosting = jet.boostPhase === 'boosting';
+    const rgb = isBoosting ? '253, 186, 116' : isOwned ? '255, 255, 255' : '254, 202, 202';
+    const maxAlpha = isBoosting ? 0.68 : isOwned ? 0.42 : 0.36;
+    const baseWidth = isBoosting ? 2.4 : 1.5;
+    const extraWidth = isBoosting ? 3.4 : 2.2;
+
+    const cut1 = Math.max(1, Math.floor(count * 0.36));
+    const cut2 = Math.max(cut1, Math.floor(count * 0.7));
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    const drawBand = (from: number, to: number, alphaScale: number, widthScale: number) => {
+      if (to <= from) return;
+      ctx.strokeStyle = `rgba(${rgb}, ${(maxAlpha * alphaScale).toFixed(3)})`;
+      ctx.lineWidth = baseWidth + extraWidth * widthScale;
+      ctx.beginPath();
+      ctx.moveTo(this.trailX[from], this.trailY[from]);
+      for (let i = from + 1; i <= to; i++) {
+        ctx.lineTo(this.trailX[i], this.trailY[i]);
+      }
+      ctx.stroke();
+    };
+
+    drawBand(0, cut1, 0.28, 0.25);
+    drawBand(cut1, cut2, 0.62, 0.6);
+    drawBand(cut2, count - 1, 1.0, 1.0);
+    ctx.restore();
+  }
+
   private drawSingleJet(
     ctx: CanvasRenderingContext2D,
     item: RenderJetItem,
     cameraBearingDeg: number,
     project: (lng: number, lat: number) => ScreenPoint,
-    isTargetingSelected: boolean
+    isTargetingSelected: boolean,
+    nowMs: number
   ): void {
     const { jet, isOwned, isMain, label, muzzleFlashSec, hitFlashSec, boostIgnitionSec = 0 } = item;
     const pos = project(jet.lng, jet.lat);
+
+    // Contrail behind airborne jet (single-pass projected & frustum-culled)
+    if (jet.flying && jet.trail.length > 1) {
+      this.drawContrailRibbon(ctx, jet, pos, isOwned, project);
+    }
+
+    // Skip off-screen jet bodies, shadows, health bars, and pills
+    if (!this.isOnScreen(pos.x, pos.y)) {
+      return;
+    }
+
     const ignitionFx =
       jet.flying && boostIgnitionSec > 0 ? computeAfterburnerIgnitionEffect(boostIgnitionSec) : null;
-
-    // Contrail behind airborne jet
-    if (jet.flying && jet.trail.length > 2) {
-      const isBoosting = jet.boostPhase === 'boosting';
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      for (let i = 1; i < jet.trail.length; i++) {
-        const p0 = project(jet.trail[i - 1].lng, jet.trail[i - 1].lat);
-        const p1 = project(jet.trail[i].lng, jet.trail[i].lat);
-        const ratio = i / jet.trail.length;
-        const alpha = ratio * (isBoosting ? 0.68 : 0.42);
-        if (isBoosting) {
-          ctx.strokeStyle = `rgba(253, 186, 116, ${alpha.toFixed(3)})`;
-        } else if (isOwned) {
-          ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
-        } else {
-          ctx.strokeStyle = `rgba(254, 202, 202, ${(alpha * 0.85).toFixed(3)})`;
-        }
-        ctx.lineWidth = (isBoosting ? 2.4 : 1.5) + ratio * (isBoosting ? 3.4 : 2.2);
-        ctx.beginPath();
-        ctx.moveTo(p0.x, p0.y);
-        ctx.lineTo(p1.x, p1.y);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
 
     const screenAngleRad = ((jet.headingDeg - cameraBearingDeg) * Math.PI) / 180;
     const bankScaleX = 1 - Math.abs(jet.bankDeg) / 110;
@@ -204,14 +327,18 @@ export class FlightCanvasOverlay {
     ctx.translate(pos.x + shadowDx, pos.y + shadowDy);
     ctx.rotate(screenAngleRad);
     ctx.scale(bankScaleX * shadowScale, shadowScale);
-    this.drawJetPath(ctx);
     ctx.fillStyle = jet.flying ? 'rgba(15, 23, 42, 0.34)' : 'rgba(15, 23, 42, 0.45)';
-    ctx.fill();
+    if (this.jetPath) {
+      ctx.fill(this.jetPath);
+    } else {
+      this.drawJetPath(ctx);
+      ctx.fill();
+    }
     ctx.restore();
 
     // Subtle halo under the active main jet or green repair pulse while landed and repairing
     if (!jet.flying && jet.hp < jet.maxHp) {
-      const pulse = 20 + Math.sin(performance.now() * 0.01) * 4;
+      const pulse = 20 + Math.sin(nowMs * 0.01) * 4;
       ctx.save();
       ctx.beginPath();
       ctx.arc(pos.x, pos.y, pulse, 0, Math.PI * 2);
@@ -301,7 +428,7 @@ export class FlightCanvasOverlay {
     // Exhaust glow / afterburner cone when flying
     if (jet.flying) {
       if (jet.boostPhase === 'boosting') {
-        const pulse = 1 + Math.sin(performance.now() * 0.045) * 0.14;
+        const pulse = 1 + Math.sin(nowMs * 0.045) * 0.14;
         const flameLen = 36 * pulse;
         const flameGrad = ctx.createLinearGradient(0, 18, 0, 18 + flameLen);
         flameGrad.addColorStop(0, 'rgba(224, 242, 254, 0.98)');
@@ -337,7 +464,6 @@ export class FlightCanvasOverlay {
       }
     }
 
-    this.drawJetPath(ctx);
     ctx.fillStyle =
       hitFlashSec > 0
         ? '#ffffff'
@@ -346,10 +472,16 @@ export class FlightCanvasOverlay {
             ? '#e2e8f0'
             : '#cbd5e1'
           : '#fecaca';
-    ctx.fill();
     ctx.lineWidth = hitFlashSec > 0 ? 2 : 1.5;
     ctx.strokeStyle = hitFlashSec > 0 ? '#ef4444' : isOwned ? '#0f172a' : '#7f1d1d';
-    ctx.stroke();
+    if (this.jetPath) {
+      ctx.fill(this.jetPath);
+      ctx.stroke(this.jetPath);
+    } else {
+      this.drawJetPath(ctx);
+      ctx.fill();
+      ctx.stroke();
+    }
 
     // Wing accent stripes
     ctx.strokeStyle = isOwned ? (isMain ? '#0284c7' : '#38bdf8') : '#dc2626';
@@ -386,7 +518,7 @@ export class FlightCanvasOverlay {
 
     // Selection reticle around the aircraft when selected for destination-lock
     if (isTargetingSelected) {
-      this.drawSelectionRing(ctx, pos);
+      this.drawSelectionRing(ctx, pos, nowMs);
     }
 
     // Visible health bar above every jet
@@ -469,8 +601,10 @@ export class FlightCanvasOverlay {
   ): void {
     ctx.save();
     ctx.lineCap = 'round';
-    for (const b of bullets) {
+    for (let i = 0; i < bullets.length; i++) {
+      const b = bullets[i];
       const head = project(b.lng, b.lat);
+      if (!this.isOnScreen(head.x, head.y, 40)) continue;
       const lifeRatio = Math.max(0, 1 - b.traveledKm / b.maxRangeKm);
       const angleRad = ((b.headingDeg - cameraBearingDeg) * Math.PI) / 180;
       const dx = Math.sin(angleRad);
@@ -508,8 +642,8 @@ export class FlightCanvasOverlay {
     ctx.restore();
   }
 
-  private drawSelectionRing(ctx: CanvasRenderingContext2D, pos: ScreenPoint): void {
-    const pulse = 1 + Math.sin(performance.now() * 0.008) * 0.07;
+  private drawSelectionRing(ctx: CanvasRenderingContext2D, pos: ScreenPoint, nowMs: number): void {
+    const pulse = 1 + Math.sin(nowMs * 0.008) * 0.07;
     const r = 29 * pulse;
 
     ctx.save();
@@ -674,9 +808,9 @@ export class FlightCanvasOverlay {
     textColor: string
   ): void {
     ctx.font = `600 10px ${CANVAS_FONT_FAMILY}`;
-    const metrics = ctx.measureText(text);
+    const textW = this.measurePillTextWidth(ctx, text);
     const padX = 7;
-    const boxW = metrics.width + padX * 2;
+    const boxW = textW + padX * 2;
     const boxH = 18;
     const bx = leftX;
     const by = centerY - boxH / 2;
@@ -705,9 +839,9 @@ export class FlightCanvasOverlay {
   ): void {
     ctx.save();
     ctx.font = `600 10px ${CANVAS_FONT_FAMILY}`;
-    const metrics = ctx.measureText(text);
+    const textW = this.measurePillTextWidth(ctx, text);
     const padX = 7;
-    const boxW = metrics.width + padX * 2;
+    const boxW = textW + padX * 2;
     const boxH = 17;
     const bx = centerX - boxW / 2;
     const by = centerY - boxH / 2;

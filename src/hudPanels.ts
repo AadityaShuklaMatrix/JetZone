@@ -200,6 +200,8 @@ export class HudPanelsController {
   private readonly btnBankRight: HTMLElement;
   private readonly footerPingDot: HTMLElement;
   private readonly footerPing: HTMLElement;
+  private readonly footerFpsDot: HTMLElement | null;
+  private readonly footerFps: HTMLElement | null;
   private readonly footerPlayers: HTMLElement;
   private readonly footerServer: HTMLElement;
   private readonly quickChatForm: HTMLFormElement;
@@ -210,6 +212,12 @@ export class HudPanelsController {
   private lastLeaderboardUpdateMs = 0;
   private lastLeaderboardSignature = '';
   private lastFleetListUpdateMs = 0;
+  private lastTextHudUpdateMs = 0;
+  private lastCompassX = Number.NaN;
+  private lastCompassArrowDeg = Number.NaN;
+  private readonly textCache = new WeakMap<Element, string>();
+  private readonly classCache = new WeakMap<Element, string>();
+  private readonly widthCache = new WeakMap<Element, string>();
   private currentMainJetId: string | null = null;
   private readonly callbacks: HudCallbacks;
 
@@ -285,6 +293,8 @@ export class HudPanelsController {
     this.btnBankRight = document.getElementById('btn-bank-right')!;
     this.footerPingDot = document.getElementById('footer-ping-dot')!;
     this.footerPing = document.getElementById('footer-ping')!;
+    this.footerFpsDot = document.getElementById('footer-fps-dot');
+    this.footerFps = document.getElementById('footer-fps');
     this.footerPlayers = document.getElementById('footer-players')!;
     this.footerServer = document.getElementById('footer-server')!;
     this.quickChatForm = document.getElementById('quick-chat-form') as HTMLFormElement;
@@ -539,10 +549,43 @@ export class HudPanelsController {
     this.hudState.textContent = 'LOGIN';
   }
 
+  private setText(el: Element, value: string): void {
+    if (this.textCache.get(el) === value) return;
+    this.textCache.set(el, value);
+    el.textContent = value;
+  }
+
+  private setClass(el: Element, value: string): void {
+    if (this.classCache.get(el) === value) return;
+    this.classCache.set(el, value);
+    el.className = value;
+  }
+
+  private setWidth(el: HTMLElement, value: string): void {
+    if (this.widthCache.get(el) === value) return;
+    this.widthCache.set(el, value);
+    el.style.width = value;
+  }
+
   updateCompassTape(headingDeg: number): void {
     const h = wrapHeadingDeg(headingDeg);
-    const x = (h + 180) * COMPASS_PX_PER_DEG;
+    const x = Math.round((h + 180) * COMPASS_PX_PER_DEG * 10) / 10;
+    if (x === this.lastCompassX) return;
+    this.lastCompassX = x;
     this.cmdCompassTape.style.transform = `translate3d(${(-x).toFixed(1)}px, 0, 0)`;
+  }
+
+  updateFps(fps: number): void {
+    if (!this.footerFps || !this.footerFpsDot) return;
+    const rounded = Math.max(0, Math.round(fps));
+    this.setText(this.footerFps, String(rounded));
+    const cls =
+      rounded >= 50
+        ? 'footer-ping-dot good'
+        : rounded >= 30
+          ? 'footer-ping-dot warn'
+          : 'footer-ping-dot bad';
+    this.setClass(this.footerFpsDot, cls);
   }
 
   private updateCommandClock(): void {
@@ -696,21 +739,26 @@ export class HudPanelsController {
     if (!main.jet.flying) return;
     const targetRounded = Math.round(main.jet.throttleSpeedKmh / 100) * 100;
     if (document.activeElement !== this.throttleSlider) {
-      this.throttleSlider.value = String(
+      const nextVal = String(
         Math.max(MIN_CRUISE_SPEED_KMH, Math.min(MAX_CRUISE_SPEED_KMH, targetRounded))
       );
+      if (this.throttleSlider.value !== nextVal) {
+        this.throttleSlider.value = nextVal;
+      }
     }
     const actualKmh = Math.round(main.jet.speedKmh);
-    const formatted = actualKmh.toLocaleString('en-US');
     if (main.jet.boostPhase === 'boosting') {
-      this.throttleReadout.textContent = `${formatted} km/h ⚡`;
-      this.throttleReadout.className = 'throttle-readout boosting';
+      this.setText(this.throttleReadout, `${actualKmh.toLocaleString('en-US')} km/h ⚡`);
+      this.setClass(this.throttleReadout, 'throttle-readout boosting');
     } else if (main.jet.boostPhase === 'cooldown') {
-      this.throttleReadout.textContent = `${formatted} km/h`;
-      this.throttleReadout.className = 'throttle-readout cooldown';
+      this.setText(this.throttleReadout, `${actualKmh.toLocaleString('en-US')} km/h`);
+      this.setClass(this.throttleReadout, 'throttle-readout cooldown');
     } else {
-      this.throttleReadout.textContent = `${Math.round(main.jet.throttleSpeedKmh).toLocaleString('en-US')} km/h`;
-      this.throttleReadout.className = 'throttle-readout';
+      this.setText(
+        this.throttleReadout,
+        `${Math.round(main.jet.throttleSpeedKmh).toLocaleString('en-US')} km/h`
+      );
+      this.setClass(this.throttleReadout, 'throttle-readout');
     }
   }
 
@@ -720,72 +768,92 @@ export class HudPanelsController {
     targetingJetId: string | null;
     cameraBearingDeg: number;
     respawnCountdownSec: number;
+    nowMs?: number;
   }): void {
     const { main, ownedJets, targetingJetId, cameraBearingDeg, respawnCountdownSec } = opts;
+    const nowMs = opts.nowMs ?? performance.now();
     this.currentMainJetId = main?.id ?? null;
+
+    // 60 FPS GPU-composited heading tape & compass arrow (dirty-checked)
+    if (main) {
+      this.updateCompassTape(main.jet.headingDeg);
+      const roundedBearing = Math.round(-cameraBearingDeg * 5) / 5;
+      if (roundedBearing !== this.lastCompassArrowDeg) {
+        this.lastCompassArrowDeg = roundedBearing;
+        this.compassArrow.style.transform = `rotate(${roundedBearing}deg)`;
+      }
+    } else {
+      this.updateCompassTape(cameraBearingDeg);
+    }
+
+    // Throttle text/class HUD mutations to ~15 Hz (66ms) to keep 60 FPS frames allocation & layout free
+    if (nowMs - this.lastTextHudUpdateMs < 66) return;
+    this.lastTextHudUpdateMs = nowMs;
 
     if (main) {
       const jet = main.jet;
-      this.hudJet.textContent =
-        ownedJets.length > 1 ? `${main.label} (${ownedJets.length})` : main.label;
-      this.hudHp.textContent = `${Math.round(jet.hp)}/${jet.maxHp}`;
+      this.setText(
+        this.hudJet,
+        ownedJets.length > 1 ? `${main.label} (${ownedJets.length})` : main.label
+      );
+      this.setText(this.hudHp, `${Math.round(jet.hp)}/${jet.maxHp}`);
       const hpRatio = jet.maxHp > 0 ? jet.hp / jet.maxHp : 0;
       const hpClass = hpRatio > 0.6 ? 'hp-good' : hpRatio > 0.3 ? 'hp-warn' : 'hp-low';
-      this.hudHp.className = hpClass;
-      this.hudHpFill.className = `aircraft-hp-fill ${hpClass}`;
-      this.hudHpFill.style.width = `${Math.max(0, Math.min(100, hpRatio * 100)).toFixed(1)}%`;
+      this.setClass(this.hudHp, hpClass);
+      this.setClass(this.hudHpFill, `aircraft-hp-fill ${hpClass}`);
+      this.setWidth(this.hudHpFill, `${Math.max(0, Math.min(100, hpRatio * 100)).toFixed(1)}%`);
 
       this.hudJetIcon.classList.toggle('boosting', jet.flying && jet.boostPhase === 'boosting');
-      this.hudStatusDot.className = 'aircraft-status-dot';
-      if (hpRatio <= 0.3 || jet.boostPhase === 'cooldown') {
-        this.hudStatusDot.classList.add('danger');
-      } else if (jet.boostPhase === 'boosting') {
-        this.hudStatusDot.classList.add('warn');
-      } else if (jet.flying) {
-        this.hudStatusDot.classList.add('online');
-      }
+      const statusDotClass =
+        hpRatio <= 0.3 || jet.boostPhase === 'cooldown'
+          ? 'aircraft-status-dot danger'
+          : jet.boostPhase === 'boosting'
+            ? 'aircraft-status-dot warn'
+            : jet.flying
+              ? 'aircraft-status-dot online'
+              : 'aircraft-status-dot';
+      this.setClass(this.hudStatusDot, statusDotClass);
 
+      let stateText: string;
       if (targetingJetId) {
         const tJet = ownedJets.find((j) => j.id === targetingJetId);
-        this.hudState.textContent = tJet ? `LOCKING ${tJet.label}` : 'SELECTING';
+        stateText = tJet ? `LOCKING ${tJet.label}` : 'SELECTING';
       } else if (!jet.flying) {
-        this.hudState.textContent = jet.hp < jet.maxHp ? 'REPAIRING' : 'PARKED';
+        stateText = jet.hp < jet.maxHp ? 'REPAIRING' : 'PARKED';
       } else if (jet.waypoint?.phase === 'landing') {
-        this.hudState.textContent = 'LANDING';
+        stateText = 'LANDING';
       } else if (jet.boostPhase === 'boosting') {
-        this.hudState.textContent = `BOOST ${jet.boostFuelSec.toFixed(1)}s`;
+        stateText = `BOOST ${jet.boostFuelSec.toFixed(1)}s`;
       } else if (jet.boostPhase === 'cooldown') {
-        this.hudState.textContent = `COOLING ${Math.ceil(jet.boostTimerSec)}s`;
+        stateText = `COOLING ${Math.ceil(jet.boostTimerSec)}s`;
       } else if (jet.waypoint?.phase === 'orbiting') {
-        this.hudState.textContent = 'ORBITING';
+        stateText = 'ORBITING';
       } else if (jet.waypoint?.phase === 'enroute') {
-        this.hudState.textContent = 'AUTOPILOT';
+        stateText = 'AUTOPILOT';
       } else {
-        this.hudState.textContent = 'AIRBORNE';
+        stateText = 'AIRBORNE';
       }
+      this.setText(this.hudState, stateText);
 
-      this.hudSpeed.textContent = `${Math.round(jet.speedKmh).toLocaleString()} km/h`;
-      this.hudAmmo.textContent = `${main.gun.ammo}/${main.gun.maxAmmo}`;
-      this.compassArrow.style.transform = `rotate(${-cameraBearingDeg}deg)`;
-      this.updateCompassTape(jet.headingDeg);
+      this.setText(this.hudSpeed, `${Math.round(jet.speedKmh).toLocaleString()} km/h`);
+      this.setText(this.hudAmmo, `${main.gun.ammo}/${main.gun.maxAmmo}`);
       this.updateThrottleUI(main);
       this.updateFireButton(main);
       this.updateBoostButton(main);
       this.updateLandButton(main);
       this.updateEventCard(main, respawnCountdownSec);
     } else {
-      this.updateCompassTape(cameraBearingDeg);
       this.hudJetIcon.classList.remove('boosting');
-      this.hudStatusDot.className = 'aircraft-status-dot';
+      this.setClass(this.hudStatusDot, 'aircraft-status-dot');
       if (respawnCountdownSec > 0) {
-        this.hudState.textContent = `RESPAWN ${Math.ceil(respawnCountdownSec)}s`;
-        this.hudJet.textContent = '0';
-        this.hudHp.textContent = '0/100';
-        this.hudHp.className = 'hp-low';
-        this.hudHpFill.className = 'aircraft-hp-fill hp-low';
-        this.hudHpFill.style.width = '0%';
-        this.hudStatusDot.classList.add('danger');
-        this.hudSpeed.textContent = '0 km/h';
+        this.setText(this.hudState, `RESPAWN ${Math.ceil(respawnCountdownSec)}s`);
+        this.setText(this.hudJet, '0');
+        this.setText(this.hudHp, '0/100');
+        this.setClass(this.hudHp, 'hp-low');
+        this.setClass(this.hudHpFill, 'aircraft-hp-fill hp-low');
+        this.setWidth(this.hudHpFill, '0%');
+        this.setClass(this.hudStatusDot, 'aircraft-status-dot danger');
+        this.setText(this.hudSpeed, '0 km/h');
       }
       this.updateEventCard(null, respawnCountdownSec);
     }
@@ -794,12 +862,12 @@ export class HudPanelsController {
   private updateLandButton(main: HudJetView): void {
     if (!main.jet.flying) return;
     if (main.jet.landingTargetTerritoryId) {
-      this.landTitle.textContent = 'LANDING…';
-      this.landSub.textContent = 'CLICK TO CANCEL';
+      this.setText(this.landTitle, 'LANDING…');
+      this.setText(this.landSub, 'CLICK TO CANCEL');
       this.btnLand.classList.add('landing');
     } else {
-      this.landTitle.textContent = 'LAND (L)';
-      this.landSub.textContent = 'AUTO REPAIR';
+      this.setText(this.landTitle, 'LAND (L)');
+      this.setText(this.landSub, 'AUTO REPAIR');
       this.btnLand.classList.remove('landing');
     }
   }
@@ -807,12 +875,12 @@ export class HudPanelsController {
   private updateFireButton(main: HudJetView): void {
     if (!main.jet.flying) return;
     if (main.gun.ammo === 0) {
-      this.fireTitle.textContent = 'REFILLING';
-      this.fireSub.textContent = `${Math.ceil(main.gun.refillTimerSec)}s`;
+      this.setText(this.fireTitle, 'REFILLING');
+      this.setText(this.fireSub, `${Math.ceil(main.gun.refillTimerSec)}s`);
       this.btnFire.classList.add('empty');
     } else {
-      this.fireTitle.textContent = 'FIRE (F)';
-      this.fireSub.textContent = `× ${main.gun.ammo}`;
+      this.setText(this.fireTitle, 'FIRE (F)');
+      this.setText(this.fireSub, `× ${main.gun.ammo}`);
       this.btnFire.classList.remove('empty');
     }
   }
@@ -820,94 +888,97 @@ export class HudPanelsController {
   private updateBoostButton(main: HudJetView): void {
     if (!main.jet.flying) return;
     if (main.jet.boostPhase === 'boosting') {
-      this.boostTitle.textContent = 'BOOSTING';
-      this.boostSub.textContent = `${main.jet.boostFuelSec.toFixed(1)}s • +${Math.round(BOOST_BONUS_KMH / 1000)}K`;
-      this.btnBoost.className = 'dock-hex-btn dock-boost boosting';
-      this.btnBoost.disabled = false;
+      this.setText(this.boostTitle, 'BOOSTING');
+      this.setText(
+        this.boostSub,
+        `${main.jet.boostFuelSec.toFixed(1)}s • +${Math.round(BOOST_BONUS_KMH / 1000)}K`
+      );
+      this.setClass(this.btnBoost, 'dock-hex-btn dock-boost boosting');
+      if (this.btnBoost.disabled) this.btnBoost.disabled = false;
     } else if (main.jet.boostPhase === 'cooldown') {
-      this.boostTitle.textContent = 'COOLING';
-      this.boostSub.textContent = `${main.jet.boostTimerSec.toFixed(1)}s`;
-      this.btnBoost.className = 'dock-hex-btn dock-boost cooldown';
-      this.btnBoost.disabled = true;
+      this.setText(this.boostTitle, 'COOLING');
+      this.setText(this.boostSub, `${main.jet.boostTimerSec.toFixed(1)}s`);
+      this.setClass(this.btnBoost, 'dock-hex-btn dock-boost cooldown');
+      if (!this.btnBoost.disabled) this.btnBoost.disabled = true;
     } else {
       const fuelSec = main.jet.boostFuelSec;
-      this.boostTitle.textContent = 'BOOST (SPACE)';
+      this.setText(this.boostTitle, 'BOOST (SPACE)');
       const boostTag = `+${Math.round(BOOST_BONUS_KMH / 1000)}K`;
-      this.boostSub.textContent =
-        fuelSec < BOOST_DURATION_SEC - 0.1 ? `${fuelSec.toFixed(1)}s • ${boostTag}` : `15.0s • ${boostTag}`;
-      this.btnBoost.className = 'dock-hex-btn dock-boost ready';
-      this.btnBoost.disabled = false;
+      this.setText(
+        this.boostSub,
+        fuelSec < BOOST_DURATION_SEC - 0.1 ? `${fuelSec.toFixed(1)}s • ${boostTag}` : `15.0s • ${boostTag}`
+      );
+      this.setClass(this.btnBoost, 'dock-hex-btn dock-boost ready');
+      if (this.btnBoost.disabled) this.btnBoost.disabled = false;
     }
   }
 
   private updateEventCard(main: HudJetView | null, respawnCountdownSec: number): void {
-    this.eventCard.classList.remove('warn', 'danger');
-
     if (respawnCountdownSec > 0) {
-      this.eventCard.classList.remove('hidden');
-      this.eventCard.classList.add('danger');
-      this.eventTitle.textContent = 'BASE REDEPLOY';
-      this.eventSub.textContent = 'Carving new home zone';
-      this.eventTimer.textContent = `00:${String(Math.ceil(respawnCountdownSec)).padStart(2, '0')}`;
+      this.setClass(this.eventCard, 'event-card danger');
+      this.setText(this.eventTitle, 'BASE REDEPLOY');
+      this.setText(this.eventSub, 'Carving new home zone');
+      this.setText(this.eventTimer, `00:${String(Math.ceil(respawnCountdownSec)).padStart(2, '0')}`);
       const pct = Math.max(0, Math.min(100, (respawnCountdownSec / 15) * 100));
-      this.eventProgressFill.style.width = `${pct.toFixed(1)}%`;
+      this.setWidth(this.eventProgressFill, `${pct.toFixed(1)}%`);
       return;
     }
 
     if (!main) {
-      this.eventCard.classList.add('hidden');
+      this.setClass(this.eventCard, 'event-card hidden');
       return;
     }
 
     const jet = main.jet;
 
     if (jet.flying && jet.boostPhase === 'cooldown') {
-      this.eventCard.classList.remove('hidden');
-      this.eventCard.classList.add('danger');
-      this.eventTitle.textContent = 'ENGINE COOLDOWN';
-      this.eventSub.textContent = 'Speed capped at 600 km/h';
-      this.eventTimer.textContent = `${jet.boostTimerSec.toFixed(1)}s`;
+      this.setClass(this.eventCard, 'event-card danger');
+      this.setText(this.eventTitle, 'ENGINE COOLDOWN');
+      this.setText(this.eventSub, 'Speed capped at 600 km/h');
+      this.setText(this.eventTimer, `${jet.boostTimerSec.toFixed(1)}s`);
       const pct = Math.max(0, Math.min(100, (jet.boostTimerSec / 5) * 100));
-      this.eventProgressFill.style.width = `${pct.toFixed(1)}%`;
+      this.setWidth(this.eventProgressFill, `${pct.toFixed(1)}%`);
       return;
     }
 
     if (jet.flying && jet.boostPhase === 'boosting') {
-      this.eventCard.classList.remove('hidden');
-      this.eventCard.classList.add('warn');
-      this.eventTitle.textContent = 'AFTERBURNER ACTIVE';
-      this.eventSub.textContent = `+${BOOST_BONUS_KMH.toLocaleString('en-US')} km/h (${Math.round(jet.speedKmh).toLocaleString()} km/h)`;
-      this.eventTimer.textContent = `${jet.boostFuelSec.toFixed(1)}s`;
+      this.setClass(this.eventCard, 'event-card warn');
+      this.setText(this.eventTitle, 'AFTERBURNER ACTIVE');
+      this.setText(
+        this.eventSub,
+        `+${BOOST_BONUS_KMH.toLocaleString('en-US')} km/h (${Math.round(jet.speedKmh).toLocaleString()} km/h)`
+      );
+      this.setText(this.eventTimer, `${jet.boostFuelSec.toFixed(1)}s`);
       const pct = Math.max(0, Math.min(100, (jet.boostFuelSec / BOOST_DURATION_SEC) * 100));
-      this.eventProgressFill.style.width = `${pct.toFixed(1)}%`;
+      this.setWidth(this.eventProgressFill, `${pct.toFixed(1)}%`);
       return;
     }
 
     if (jet.flying && jet.waypoint?.phase === 'landing') {
       const distKm = approxDistanceKm(jet.lat, jet.lng, jet.waypoint.lat, jet.waypoint.lng);
       const etaSec = jet.speedKmh > 1 ? (distKm / jet.speedKmh) * 3600 : 0;
-      this.eventCard.classList.remove('hidden');
-      this.eventTitle.textContent = 'LANDING APPROACH';
-      this.eventSub.textContent = `${distKm.toFixed(1)} km to base`;
-      this.eventTimer.textContent = formatMMSS(etaSec);
+      this.setClass(this.eventCard, 'event-card');
+      this.setText(this.eventTitle, 'LANDING APPROACH');
+      this.setText(this.eventSub, `${distKm.toFixed(1)} km to base`);
+      this.setText(this.eventTimer, formatMMSS(etaSec));
       const pct = Math.max(8, Math.min(100, (1 - Math.min(distKm, 25) / 25) * 100));
-      this.eventProgressFill.style.width = `${pct.toFixed(1)}%`;
+      this.setWidth(this.eventProgressFill, `${pct.toFixed(1)}%`);
       return;
     }
 
     if (jet.flying && jet.waypoint?.phase === 'enroute') {
       const distKm = approxDistanceKm(jet.lat, jet.lng, jet.waypoint.lat, jet.waypoint.lng);
       const etaSec = jet.speedKmh > 1 ? (distKm / jet.speedKmh) * 3600 : 0;
-      this.eventCard.classList.remove('hidden');
-      this.eventTitle.textContent = 'AUTOPILOT LOCK';
-      this.eventSub.textContent = `${distKm.toFixed(1)} km to target`;
-      this.eventTimer.textContent = formatMMSS(etaSec);
+      this.setClass(this.eventCard, 'event-card');
+      this.setText(this.eventTitle, 'AUTOPILOT LOCK');
+      this.setText(this.eventSub, `${distKm.toFixed(1)} km to target`);
+      this.setText(this.eventTimer, formatMMSS(etaSec));
       const pct = Math.max(8, Math.min(100, (1 - Math.min(distKm, 40) / 40) * 100));
-      this.eventProgressFill.style.width = `${pct.toFixed(1)}%`;
+      this.setWidth(this.eventProgressFill, `${pct.toFixed(1)}%`);
       return;
     }
 
-    this.eventCard.classList.add('hidden');
+    this.setClass(this.eventCard, 'event-card hidden');
   }
 
   updateFleetList(

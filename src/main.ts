@@ -8,6 +8,7 @@ import {
 import { registerTileCacheWorker } from './tileCache';
 import {
   AFTERBURNER_IGNITION_DURATION_SEC,
+  appendTrailPoint,
   BOOST_BONUS_KMH,
   BOOST_DURATION_SEC,
   cancelJetLanding,
@@ -1658,15 +1659,92 @@ function stepRemoteJets(dt: number, nowWallMs: number): void {
     if (jet.lng > 180) jet.lng -= 360;
     if (jet.lng < -180) jet.lng += 360;
 
-    jet.trail.push({ lat: jet.lat, lng: jet.lng });
-    if (jet.trail.length > 90) {
-      jet.trail.shift();
-    }
+    appendTrailPoint(jet.trail, jet.lat, jet.lng);
   }
 }
 
 let currentPingRttMs: number | null = null;
 let lastSimWallMs = Date.now();
+let lastFramePerfMs = 0;
+let fpsWindowStartMs = 0;
+let fpsFrameCount = 0;
+let currentFps = 60;
+
+// Pre-allocated scratch buffers reused every frame (zero GC churn at 60 FPS)
+const frameBulletsBuf: Bullet[] = [];
+const frameMinimapBuf: MinimapPoint[] = [];
+const frameRenderItemsBuf: RenderJetItem[] = [];
+const frameTargetingState = {
+  selectedJetId: null as string | null,
+  cursorScreen: null as ScreenPoint | null,
+  cursorWorld: null as { lat: number; lng: number } | null,
+};
+const projectPoint = (lng: number, lat: number): ScreenPoint => mapController.project(lng, lat);
+
+let overlaySyncedOnMapRender = false;
+
+function renderFlightOverlayNow(nowMs: number): void {
+  frameBulletsBuf.length = 0;
+  for (let i = 0; i < ownedJets.length; i++) {
+    const bullets = ownedJets[i].gun.bullets;
+    for (let j = 0; j < bullets.length; j++) {
+      frameBulletsBuf.push(bullets[j]);
+    }
+  }
+  for (let i = 0; i < remoteBullets.length; i++) {
+    frameBulletsBuf.push(remoteBullets[i]);
+  }
+
+  frameRenderItemsBuf.length = 0;
+  for (let i = 0; i < ownedJets.length; i++) {
+    const local = ownedJets[i];
+    frameRenderItemsBuf.push({
+      id: local.id,
+      label: `${mp.callsign} • ${local.label}`,
+      jet: local.jet,
+      isOwned: true,
+      isMain: local.id === mainJetId,
+      muzzleFlashSec: local.gun.muzzleFlashSec,
+      hitFlashSec: local.hitFlashSec,
+      boostIgnitionSec: local.boostIgnitionSec,
+    });
+  }
+  for (const rj of remoteJets.values()) {
+    frameRenderItemsBuf.push({
+      id: rj.id,
+      label: rj.label,
+      jet: rj.jet,
+      isOwned: false,
+      isMain: false,
+      muzzleFlashSec: rj.muzzleFlashSec,
+      hitFlashSec: rj.hitFlashSec,
+      boostIgnitionSec: rj.boostIgnitionSec,
+    });
+  }
+
+  frameTargetingState.selectedJetId = targetingJetId;
+  frameTargetingState.cursorScreen = cursorScreen;
+  frameTargetingState.cursorWorld = cursorWorld;
+
+  overlay.render(
+    frameRenderItemsBuf,
+    cameraBearingDeg,
+    projectPoint,
+    frameTargetingState,
+    frameBulletsBuf,
+    hitEffects,
+    nowMs
+  );
+  overlaySyncedOnMapRender = true;
+}
+
+// Phase-lock #flight-canvas to MapLibre's exact WebGL render pass (zero 1-frame jet-vs-map jitter)
+mapController.onRender(() => {
+  if (!mapController.isFollowing()) {
+    cameraBearingDeg = mapController.getBearing();
+  }
+  renderFlightOverlayNow(performance.now());
+});
 
 function snapRemoteJetsToLive(nowWallMs: number): void {
   for (const rj of remoteJets.values()) {
@@ -1836,11 +1914,13 @@ window.setInterval(() => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     lastSimWallMs = Date.now();
+    lastFramePerfMs = performance.now();
     return;
   }
   const nowWall = Date.now();
   const elapsedSec = (nowWall - lastSimWallMs) / 1000;
   lastSimWallMs = nowWall;
+  lastFramePerfMs = performance.now();
 
   if (elapsedSec > 0.05) {
     runWallClockSubsteps(elapsedSec, (subDt) => {
@@ -1864,8 +1944,26 @@ document.addEventListener('visibilitychange', () => {
 
 function frame(nowMs: number): void {
   const nowWall = Date.now();
-  const elapsedSec = Math.max(0.001, (nowWall - lastSimWallMs) / 1000);
+  // Use monotonic sub-ms rAF timestamp for smooth dt (avoids Date.now() 1ms integer jitter)
+  const elapsedSec =
+    lastFramePerfMs > 0
+      ? Math.max(0.001, (nowMs - lastFramePerfMs) / 1000)
+      : Math.max(0.001, (nowWall - lastSimWallMs) / 1000);
+  lastFramePerfMs = nowMs;
   lastSimWallMs = nowWall;
+
+  // Live 500ms windowed FPS meter
+  if (fpsWindowStartMs === 0) {
+    fpsWindowStartMs = nowMs;
+  }
+  fpsFrameCount++;
+  const fpsElapsedMs = nowMs - fpsWindowStartMs;
+  if (fpsElapsedMs >= 500) {
+    currentFps = (fpsFrameCount * 1000) / fpsElapsedMs;
+    hud.updateFps(currentFps);
+    fpsWindowStartMs = nowMs;
+    fpsFrameCount = 0;
+  }
 
   const turnAxis = flightInput.getTurnAxis();
   const throttleAxis = flightInput.getThrottleAxis();
@@ -1895,15 +1993,7 @@ function frame(nowMs: number): void {
   }
 
   const dt = Math.min(0.05, elapsedSec);
-  const allBullets: Bullet[] = [];
-  for (const local of ownedJets) {
-    for (const b of local.gun.bullets) {
-      allBullets.push(b);
-    }
-  }
-  for (const b of remoteBullets) {
-    allBullets.push(b);
-  }
+  let cameraMoved = false;
 
   const main = getMainLocalJet();
   if (main) {
@@ -1931,7 +2021,7 @@ function frame(nowMs: number): void {
             shortestAngleDeltaDeg(recenterAnim.startBearing, targetBearing) * e
         );
 
-        mapController.setFlightCamera(camLng, camLat, cameraBearingDeg, camZoom);
+        cameraMoved = mapController.setFlightCamera(camLng, camLat, cameraBearingDeg, camZoom);
 
         if (u >= 1) {
           recenterAnim = null;
@@ -1940,7 +2030,7 @@ function frame(nowMs: number): void {
         const bearingDelta = shortestAngleDeltaDeg(cameraBearingDeg, targetBearing);
         const bearingBlend = 1 - Math.exp(-12 * dt);
         cameraBearingDeg = wrapHeadingDeg(cameraBearingDeg + bearingDelta * bearingBlend);
-        mapController.setFlightCamera(jet.lng, jet.lat, cameraBearingDeg);
+        cameraMoved = mapController.setFlightCamera(jet.lng, jet.lat, cameraBearingDeg);
       } else {
         cameraBearingDeg = mapController.getBearing();
       }
@@ -1958,6 +2048,7 @@ function frame(nowMs: number): void {
     targetingJetId,
     cameraBearingDeg,
     respawnCountdownSec,
+    nowMs,
   });
 
   hud.updateLeaderboard({
@@ -1971,68 +2062,37 @@ function frame(nowMs: number): void {
   });
   hud.updateFleetList(ownedJets, main, nowMs);
 
-  const minimapPoints: MinimapPoint[] = [];
+  frameMinimapBuf.length = 0;
   for (const t of ownedTerritories.values()) {
-    minimapPoints.push({ lat: t.centerLat, lng: t.centerLng, kind: 'owned-zone' });
+    frameMinimapBuf.push({ lat: t.centerLat, lng: t.centerLng, kind: 'owned-zone' });
   }
   for (const t of remoteTerritories.values()) {
-    minimapPoints.push({ lat: t.centerLat, lng: t.centerLng, kind: 'enemy-zone' });
+    frameMinimapBuf.push({ lat: t.centerLat, lng: t.centerLng, kind: 'enemy-zone' });
   }
   for (const rj of remoteJets.values()) {
-    minimapPoints.push({ lat: rj.jet.lat, lng: rj.jet.lng, kind: 'enemy-jet' });
+    frameMinimapBuf.push({ lat: rj.jet.lat, lng: rj.jet.lng, kind: 'enemy-jet' });
   }
-  for (const local of ownedJets) {
-    minimapPoints.push({
+  for (let i = 0; i < ownedJets.length; i++) {
+    const local = ownedJets[i];
+    frameMinimapBuf.push({
       lat: local.jet.lat,
       lng: local.jet.lng,
       kind: local.id === mainJetId ? 'main-jet' : 'owned-jet',
     });
   }
   const mapCenter = mapController.getCenter();
-  worldMinimap.render(minimapPoints, mapController.getBounds(), mapCenter.lat, mapCenter.lng, nowMs);
+  worldMinimap.render(frameMinimapBuf, mapController.getBounds(), mapCenter.lat, mapCenter.lng, nowMs);
 
   if (targetingJetId && cursorScreen) {
     cursorWorld = mapController.unproject(cursorScreen.x, cursorScreen.y);
   }
 
-  const renderItems: RenderJetItem[] = [];
-  for (const local of ownedJets) {
-    renderItems.push({
-      id: local.id,
-      label: `${mp.callsign} • ${local.label}`,
-      jet: local.jet,
-      isOwned: true,
-      isMain: local.id === mainJetId,
-      muzzleFlashSec: local.gun.muzzleFlashSec,
-      hitFlashSec: local.hitFlashSec,
-      boostIgnitionSec: local.boostIgnitionSec,
-    });
+  // If the camera did not trigger a MapLibre repaint (e.g. parked or stationary free-cam),
+  // draw the flight overlay directly so animations/bullets/repair pulses still run at 60 FPS.
+  if (!cameraMoved || !overlaySyncedOnMapRender) {
+    renderFlightOverlayNow(nowMs);
   }
-  for (const rj of remoteJets.values()) {
-    renderItems.push({
-      id: rj.id,
-      label: rj.label,
-      jet: rj.jet,
-      isOwned: false,
-      isMain: false,
-      muzzleFlashSec: rj.muzzleFlashSec,
-      hitFlashSec: rj.hitFlashSec,
-      boostIgnitionSec: rj.boostIgnitionSec,
-    });
-  }
-
-  overlay.render(
-    renderItems,
-    cameraBearingDeg,
-    (lng, lat) => mapController.project(lng, lat),
-    {
-      selectedJetId: targetingJetId,
-      cursorScreen,
-      cursorWorld,
-    },
-    allBullets,
-    hitEffects
-  );
+  overlaySyncedOnMapRender = false;
 
   requestAnimationFrame(frame);
 }
@@ -2058,6 +2118,7 @@ requestAnimationFrame(frame);
       jet: main?.jet ?? null,
       mode: mapController.getMode(),
       following: mapController.isFollowing(),
+      fps: Math.round(currentFps),
     };
   },
 };

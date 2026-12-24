@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AFTERBURNER_IGNITION_DURATION_SEC,
   AFTERBURNER_KICK_DURATION_SEC,
+  appendTrailPoint,
   BOOST_BONUS_KMH,
   BOOST_COOLDOWN_SEC,
   BOOST_DURATION_SEC,
@@ -13,6 +14,7 @@ import {
   DEFAULT_ORBIT_RADIUS_KM,
   MAX_CRUISE_SPEED_KMH,
   MAX_CRUISE_TURN_RATE_DEG_PER_SEC,
+  MAX_TRAIL_POINTS,
   MIN_CRUISE_SPEED_KMH,
   bearingAndDistanceKm,
   computeAfterburnerIgnitionEffect,
@@ -263,5 +265,29 @@ describe('flightModel — strict physics and invariants', () => {
     expect(late.ringOffsetPx).toBeGreaterThan(peak.ringOffsetPx);
     expect(late.flashAlpha).toBeLessThan(peak.flashAlpha);
     expect(late.flashAlpha).toBeGreaterThan(0);
+  });
+
+  it('distance-gates contrail points, caps at MAX_TRAIL_POINTS, and recycles point objects at cap', () => {
+    const trail: Array<{ lat: number; lng: number }> = [];
+    appendTrailPoint(trail, 37.0, -122.0);
+    expect(trail).toHaveLength(1);
+
+    // Sub-55m micro-steps must be skipped so high-FPS loops never stack redundant vertices
+    appendTrailPoint(trail, 37.0001, -122.0001);
+    expect(trail).toHaveLength(1);
+
+    // Fill strictly to MAX_TRAIL_POINTS (48)
+    for (let i = 1; i < MAX_TRAIL_POINTS; i++) {
+      appendTrailPoint(trail, 37.0 + i * 0.002, -122.0);
+    }
+    expect(trail).toHaveLength(MAX_TRAIL_POINTS);
+
+    // Next append must recycle the oldest object reference in place (zero heap churn)
+    const oldestRef = trail[0];
+    appendTrailPoint(trail, 38.5, -121.5);
+    expect(trail).toHaveLength(MAX_TRAIL_POINTS);
+    expect(trail[trail.length - 1]).toBe(oldestRef);
+    expect(trail[trail.length - 1].lat).toBe(38.5);
+    expect(trail[trail.length - 1].lng).toBe(-121.5);
   });
 });

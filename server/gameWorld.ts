@@ -82,7 +82,7 @@ interface ServerBullet {
 
 const METERS_PER_DEG_LAT = 111_320;
 const BULLET_DAMAGE = 5;
-const BULLET_MAX_RANGE_KM = 4;
+const BULLET_MAX_RANGE_KM = 12;
 const BULLET_MIN_SPEED_KMH = 3000;
 const BULLET_MAX_SPEED_KMH = 14600; // 12000 max boosted jet + 2200 muzzle + margin
 const BULLET_MAX_AMMO = 40;
