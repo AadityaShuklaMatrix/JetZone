@@ -10,10 +10,11 @@ This document tracks creative gameplay, visual, and performance suggestions prop
 - [ ] **Mach Cone & Subtle Speed Lines Above 8,000 km/h:** Draw a crisp phosphor-green/cyan vapor shock cone around the jet nose and subtle HUD peripheral velocity ticks on the 60 FPS canvas when crossing `8,000+ km/h` (zero extra DOM nodes, pure canvas).
 - [ ] **Hex Grid Tactical Coordinate Labels (e.g. `HEX-42E-18N`):** Show each hex base's deterministic grid code in the active aircraft card and drop broadcasts so squads can call out sectors cleanly in radio chat.
 - [ ] **Adaptive Flight-Speed Map LOD (Supersonic Performance Mode):** Automatically hide minor road/highway label layers while flying above `5,000 km/h` (when pilots only need cities, coastlines, and bases) and fade them back in when slowing down or parked — cuts MapLibre symbol collision CPU cost during high-speed chases and dogfights.
-- [ ] **Hangar — Aircraft Airframes, Skins & Designs (Step 1 DONE `master@dea938e` — `src/aircraftCatalog.ts` & cached SVG sprite renderer):** Next steps: lightweight `aircraftId`/`skinId` sync on `NetJetState` + server allowlist + D1 loadout columns (`active_aircraft_id`, `active_skin_id`, `unlocked_cosmetics_json`) + Avionics Hangar UI so players can switch aircraft/skins and see other pilots' skins live.
+- [ ] **Per-Jet Squadron Liveries & Combat-Unlocked Ace Skins:** Let players assign a distinct livery to each jet in their 6-jet fleet (e.g. Black Ops for lead jet, Tactical Blue for wingmen) and unlock rare Ace liveries via live combat kills or territory captures (tracked in D1).
 
 ---
 
 ## Implemented / Removed
 
+- [x] **Hangar — Aircraft Airframes, Skins & Designs** — DONE (`master@5009086`): Imported all 5 military liveries (`Tactical Blue`, `Arctic Superiority`, `Military Olive`, `Desert Operations`, `Black Ops`) into `F-22 Apex Strike` alongside `F-99 Interceptor`, built the Avionics HUD Hangar modal (`src/hangarModal.ts`, `H` key + top bar button), and wired authoritative WS `SET_LOADOUT` + `POST /api/auth/loadout` + D1 `migrations/0002_aircraft_loadout.sql` persistence.
 - [x] **Predictive Forward Vector-Tile Prefetcher & Multi-Scale Warm Cache** — DONE (`master@dea938e`): Added `src/tilePrefetcher.ts`, raised MapLibre `maxTileCacheSize` to `640` and `maxTileCacheZoomLevels` to `8`, and wired throttled heading+speed forward vector-tile prefetching + `z-2`/`z-4` overview tile warm-up into `src/mapController.ts` and `src/main.ts`.
