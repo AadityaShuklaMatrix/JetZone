@@ -3881,3 +3881,153 @@ textarea {
 .intel-guide-links a:hover {
   border-bottom-color: #39ff88;
 }
+
+/* ============================================================================
+   Left-Side Avionics HUD Mission Alert Card (Hostile Intercept / Complete)
+   ============================================================================ */
+
+.mission-alert-card {
+  width: 288px;
+  padding: 10px 12px;
+  background: rgba(14, 7, 10, 0.88);
+  border: 1px solid rgba(255, 68, 85, 0.58);
+  border-left: 3px solid #ff4455;
+  border-radius: 0;
+  box-shadow: 0 0 20px rgba(255, 68, 85, 0.22), inset 0 0 18px rgba(255, 68, 85, 0.08);
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #ffe4e6;
+  pointer-events: none;
+  backdrop-filter: blur(4px);
+}
+
+.mission-alert-card.complete {
+  background: rgba(5, 16, 11, 0.9);
+  border-color: rgba(57, 255, 136, 0.58);
+  border-left-color: #39ff88;
+  box-shadow: 0 0 20px rgba(57, 255, 136, 0.22), inset 0 0 16px rgba(57, 255, 136, 0.08);
+  color: #ecfff4;
+}
+
+.mission-alert-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 5px;
+}
+
+.mission-alert-dot {
+  width: 7px;
+  height: 7px;
+  background: #ff4455;
+  box-shadow: 0 0 8px #ff4455;
+  flex-shrink: 0;
+  animation: mission-pulse 1.1s ease-in-out infinite;
+}
+
+.mission-alert-card.complete .mission-alert-dot {
+  background: #39ff88;
+  box-shadow: 0 0 8px #39ff88;
+  animation: none;
+}
+
+@keyframes mission-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+}
+
+.mission-alert-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #fda4af;
+  flex: 1;
+}
+
+.mission-alert-card.complete .mission-alert-title {
+  color: #39ff88;
+}
+
+.mission-threat-badge {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border: 1px solid rgba(255, 68, 85, 0.72);
+  background: rgba(255, 68, 85, 0.18);
+  color: #ff6b7a;
+}
+
+.mission-alert-card.complete .mission-threat-badge {
+  border-color: rgba(57, 255, 136, 0.65);
+  background: rgba(57, 255, 136, 0.15);
+  color: #39ff88;
+}
+
+.mission-alert-body {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #fff1f2;
+  margin-bottom: 7px;
+}
+
+.mission-alert-card.complete .mission-alert-body {
+  color: #d1fae5;
+}
+
+.mission-alert-telemetry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 68, 85, 0.25);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mission-bearing-wrap {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(255, 68, 85, 0.45);
+  background: rgba(255, 68, 85, 0.12);
+  color: #ff6b7a;
+  flex-shrink: 0;
+}
+
+.mission-bearing-arrow {
+  width: 13px;
+  height: 13px;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+.mission-target-callsign {
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #fecdd3;
+  flex: 1;
+}
+
+.mission-target-dist {
+  font-weight: 700;
+  color: #ff6b7a;
+}
+
+.mission-alert-warning {
+  padding-top: 6px;
+  border-top: 1px solid rgba(57, 255, 136, 0.25);
+  font-size: 11px;
+  line-height: 1.35;
+  color: #fbbf24;
+}

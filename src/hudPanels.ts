@@ -7,7 +7,12 @@ import {
   wrapHeadingDeg,
 } from './flightModel';
 import type { GunState } from './weapons';
-import type { NetTerritory } from './netProtocol';
+import {
+  isBotOwnerId,
+  type BotMissionCompleteEvent,
+  type BotMissionStartEvent,
+  type NetTerritory,
+} from './netProtocol';
 
 export interface HudJetView {
   id: string;
@@ -171,6 +176,17 @@ export class HudPanelsController {
   private readonly eventTimer: HTMLElement;
   private readonly eventProgressFill: HTMLElement;
   private readonly combatToast: HTMLElement;
+  private readonly missionAlertCard: HTMLElement | null;
+  private readonly missionAlertTitle: HTMLElement | null;
+  private readonly missionThreatBadge: HTMLElement | null;
+  private readonly missionAlertBody: HTMLElement | null;
+  private readonly missionAlertTelemetry: HTMLElement | null;
+  private readonly missionBearingArrow: HTMLElement | null;
+  private readonly missionTargetCallsign: HTMLElement | null;
+  private readonly missionTargetDist: HTMLElement | null;
+  private readonly missionAlertWarning: HTMLElement | null;
+  private missionCompleteTimer: number | null = null;
+  private lastMissionArrowDeg = Number.NaN;
 
   private readonly btnCenterJet: HTMLElement;
   private readonly centerLabel: HTMLElement;
@@ -266,6 +282,15 @@ export class HudPanelsController {
     this.eventTimer = document.getElementById('event-timer')!;
     this.eventProgressFill = document.getElementById('event-progress-fill')!;
     this.combatToast = document.getElementById('combat-toast')!;
+    this.missionAlertCard = document.getElementById('mission-alert-card');
+    this.missionAlertTitle = document.getElementById('mission-alert-title');
+    this.missionThreatBadge = document.getElementById('mission-threat-badge');
+    this.missionAlertBody = document.getElementById('mission-alert-body');
+    this.missionAlertTelemetry = document.getElementById('mission-alert-telemetry');
+    this.missionBearingArrow = document.getElementById('mission-bearing-arrow');
+    this.missionTargetCallsign = document.getElementById('mission-target-callsign');
+    this.missionTargetDist = document.getElementById('mission-target-dist');
+    this.missionAlertWarning = document.getElementById('mission-alert-warning');
 
     this.btnCenterJet = document.getElementById('btn-center-jet')!;
     this.centerLabel = document.getElementById('center-label')!;
@@ -1176,6 +1201,7 @@ export class HudPanelsController {
     }
 
     for (const rj of opts.remoteJets) {
+      if (isBotOwnerId(rj.ownerId)) continue;
       const entry = scores.get(rj.ownerId) ?? {
         callsign: rj.ownerCallsign,
         zones: 0,
@@ -1233,5 +1259,93 @@ export class HudPanelsController {
       li.append(rankEl, nameEl, scoreEl);
       this.leaderboardList.appendChild(li);
     });
+  }
+
+  showMissionStart(mission: BotMissionStartEvent): void {
+    if (!this.missionAlertCard) return;
+    if (this.missionCompleteTimer !== null) {
+      window.clearTimeout(this.missionCompleteTimer);
+      this.missionCompleteTimer = null;
+    }
+    this.missionAlertCard.classList.remove('hidden', 'complete');
+    if (this.missionAlertTitle) {
+      this.setText(this.missionAlertTitle, mission.title);
+    }
+    if (this.missionThreatBadge) {
+      this.setText(this.missionThreatBadge, `THREAT: ${mission.threatLevel}`);
+    }
+    if (this.missionAlertBody) {
+      this.setText(this.missionAlertBody, mission.objective);
+    }
+    if (this.missionTargetCallsign) {
+      this.setText(this.missionTargetCallsign, mission.botCallsigns.join(' · '));
+    }
+    if (this.missionAlertTelemetry) {
+      this.missionAlertTelemetry.classList.remove('hidden');
+    }
+    if (this.missionAlertWarning) {
+      this.missionAlertWarning.classList.add('hidden');
+    }
+  }
+
+  updateMissionTelemetry(opts: {
+    bearingDeg: number;
+    distanceKm: number;
+    callsign: string;
+    cameraBearingDeg: number;
+  }): void {
+    if (!this.missionAlertCard || this.missionAlertCard.classList.contains('hidden')) return;
+    if (this.missionAlertCard.classList.contains('complete')) return;
+
+    const relAngle = Math.round(wrapHeadingDeg(opts.bearingDeg - opts.cameraBearingDeg));
+    if (this.missionBearingArrow && relAngle !== this.lastMissionArrowDeg) {
+      this.lastMissionArrowDeg = relAngle;
+      this.missionBearingArrow.style.transform = `rotate(${relAngle}deg)`;
+    }
+    if (this.missionTargetCallsign) {
+      this.setText(this.missionTargetCallsign, opts.callsign);
+    }
+    if (this.missionTargetDist) {
+      this.setText(this.missionTargetDist, `${opts.distanceKm.toFixed(1)} km`);
+    }
+  }
+
+  showMissionComplete(mission: BotMissionCompleteEvent): void {
+    if (!this.missionAlertCard) return;
+    if (this.missionCompleteTimer !== null) {
+      window.clearTimeout(this.missionCompleteTimer);
+    }
+    this.missionAlertCard.classList.remove('hidden');
+    this.missionAlertCard.classList.add('complete');
+    if (this.missionAlertTitle) {
+      this.setText(this.missionAlertTitle, mission.title);
+    }
+    if (this.missionThreatBadge) {
+      this.setText(this.missionThreatBadge, 'CLEARED');
+    }
+    if (this.missionAlertBody) {
+      this.setText(this.missionAlertBody, mission.message);
+    }
+    if (this.missionAlertTelemetry) {
+      this.missionAlertTelemetry.classList.add('hidden');
+    }
+    if (this.missionAlertWarning) {
+      this.missionAlertWarning.classList.remove('hidden');
+      this.setText(this.missionAlertWarning, mission.warning);
+    }
+    this.missionCompleteTimer = window.setTimeout(() => {
+      this.missionCompleteTimer = null;
+      this.missionAlertCard?.classList.add('hidden');
+      this.missionAlertCard?.classList.remove('complete');
+    }, 8500);
+  }
+
+  clearMissionAlert(): void {
+    if (this.missionCompleteTimer !== null) {
+      window.clearTimeout(this.missionCompleteTimer);
+      this.missionCompleteTimer = null;
+    }
+    this.missionAlertCard?.classList.add('hidden');
+    this.missionAlertCard?.classList.remove('complete');
   }
 }

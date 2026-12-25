@@ -419,6 +419,27 @@
         </div>
         <div class="fleet-list" id="fleet-list" role="list"></div>
       </section>
+
+      <section class="mission-alert-card hidden" id="mission-alert-card" aria-live="assertive" aria-label="Tactical Mission Alert">
+        <div class="mission-alert-head">
+          <span class="mission-alert-dot" aria-hidden="true"></span>
+          <span class="mission-alert-title" id="mission-alert-title">MISSION ONE</span>
+          <span class="mission-threat-badge" id="mission-threat-badge">CRITICAL</span>
+        </div>
+        <div class="mission-alert-body" id="mission-alert-body">Destroy incoming enemy aircraft.</div>
+        <div class="mission-alert-telemetry" id="mission-alert-telemetry">
+          <span class="mission-bearing-wrap" aria-hidden="true">
+            <svg id="mission-bearing-arrow" class="mission-bearing-arrow" viewBox="0 0 20 20" fill="none">
+              <path d="M10 2.5L15.5 16.5L10 13.2L4.5 16.5L10 2.5Z" fill="currentColor" />
+            </svg>
+          </span>
+          <span class="mission-target-callsign" id="mission-target-callsign">BANDIT-01</span>
+          <span class="mission-target-dist" id="mission-target-dist">-- km</span>
+        </div>
+        <div class="mission-alert-warning hidden" id="mission-alert-warning">
+          Stay alert — enemy aircraft spawn at random times.
+        </div>
+      </section>
     </div>
 
     <div id="combat-toast" class="combat-toast hidden"></div>

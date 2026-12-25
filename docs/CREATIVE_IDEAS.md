@@ -12,6 +12,8 @@ This document tracks creative gameplay, visual, and performance suggestions prop
 - [ ] **Adaptive Flight-Speed Map LOD (Supersonic Performance Mode):** Automatically hide minor road/highway label layers while flying above `5,000 km/h` (when pilots only need cities, coastlines, and bases) and fade them back in when slowing down or parked — cuts MapLibre symbol collision CPU cost during high-speed chases and dogfights.
 - [ ] **Per-Jet Squadron Liveries & Combat-Unlocked Ace Skins:** Let players assign a distinct livery to each jet in their 6-jet fleet (e.g. Black Ops for lead jet, Tactical Blue for wingmen) and unlock rare Ace liveries via live combat kills or territory captures (tracked in D1).
 - [ ] **Live Public Sector Feed (`GET /api/public-stats`):** Edge-cached (30s) public JSON endpoint returning live active pilot count, total claimed territories, and busiest cities (zero private user data) so game directories, Discord bots, and AI assistants can display real-time activity for `jetzone.fun`.
+- [ ] **Escalating Bot Threat Tiers (Bandit → Ace → Squadron):** Start Mission 1 with a single standard Bandit (`60 HP`), upgrade later missions to a faster Ace (`100 HP`, Black Ops livery), and occasionally trigger a 2-jet Bandit pair (`THREAT LEVEL: EXTREME`) with a mission win-streak counter.
+- [ ] **Bot Wreckage Salvage Pickup:** When a pilot destroys an enemy bot, drop a temporary glowing salvage pickup at the crash coordinates that refills ammo and restores +30 HP on fly-through, rewarding aggressive dogfights.
 
 ---
 

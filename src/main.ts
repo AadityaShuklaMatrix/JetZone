@@ -69,7 +69,7 @@ import {
   runWallClockSubsteps,
   WINGMAN_JET_SYNC_INTERVAL_MS,
 } from './netSync';
-import type { AuthUser, NetJetState, NetTerritory } from './netProtocol';
+import { isBotOwnerId, type AuthUser, type NetJetState, type NetTerritory } from './netProtocol';
 
 interface LocalJet {
   id: string;
@@ -173,6 +173,7 @@ let nextTerritorySeq = 1;
 const ownedTerritories = new Map<string, NetTerritory>();
 const remoteTerritories = new Map<string, NetTerritory>();
 const remoteJets = new Map<string, RemoteJet>();
+const activeMissionBotIds = new Set<string>();
 const remoteBullets: Bullet[] = [];
 const hitEffects: HitEffect[] = [];
 
@@ -207,6 +208,13 @@ function approxDistanceKm(lat1: number, lng1: number, lat2: number, lng2: number
   const avgLatRad = (((lat1 + lat2) * 0.5) * Math.PI) / 180;
   const dLngKm = shortestLngDelta(lng1, lng2) * 111.32 * Math.max(0.1, Math.cos(avgLatRad));
   return Math.hypot(dLatKm, dLngKm);
+}
+
+function bearingDegBetween(fromLat: number, fromLng: number, toLat: number, toLng: number): number {
+  const avgLatRad = (((fromLat + toLat) * 0.5) * Math.PI) / 180;
+  const dx = shortestLngDelta(fromLng, toLng) * Math.cos(avgLatRad);
+  const dy = toLat - fromLat;
+  return wrapHeadingDeg((Math.atan2(dx, dy) * 180) / Math.PI);
 }
 
 function easeInOutCubic(t: number): number {
@@ -976,7 +984,15 @@ const mp = new MultiplayerClient({
           }
         }
         selectMainJet(nearest);
-        hud.showToast(`💥 ${capture.destroyedJetLabel} DESTROYED — SWITCHED TO ${nearest.label}`);
+        if (isBotOwnerId(capture.attackerOwnerId)) {
+          activeMissionBotIds.clear();
+          hud.clearMissionAlert();
+          hud.showToast(
+            `💥 ${capture.destroyedJetLabel} SHOT DOWN BY ${capture.attackerCallsign} — FRESH JET DEPLOYED AT BASE!`
+          );
+        } else {
+          hud.showToast(`💥 ${capture.destroyedJetLabel} DESTROYED — SWITCHED TO ${nearest.label}`);
+        }
       }
       syncFlightControlsUI();
     } else if (capture.attackerOwnerId === mp.playerId) {
@@ -992,7 +1008,23 @@ const mp = new MultiplayerClient({
   },
   onJetDeleted: (jetId) => {
     remoteJets.delete(jetId);
+    if (activeMissionBotIds.delete(jetId) && activeMissionBotIds.size === 0) {
+      // If bot departed without a completion event, hide active threat alert
+      // (When destroyed, BOT_MISSION_COMPLETE arrives right after and displays the green card)
+      hud.clearMissionAlert();
+    }
     syncLeaderboardNow();
+  },
+  onBotMissionStart: (mission) => {
+    activeMissionBotIds.clear();
+    for (const id of mission.botJetIds) {
+      activeMissionBotIds.add(id);
+    }
+    hud.showMissionStart(mission);
+  },
+  onBotMissionComplete: (mission) => {
+    activeMissionBotIds.clear();
+    hud.showMissionComplete(mission);
   },
   onLoadoutUpdated: (playerId, aircraftId, skinId) => {
     if (playerId === mp.playerId) {
@@ -1433,6 +1465,8 @@ function resetToSignedOut(): void {
   remoteTerritories.clear();
   ownedJets.length = 0;
   remoteJets.clear();
+  activeMissionBotIds.clear();
+  hud.clearMissionAlert();
   remoteBullets.length = 0;
   mainJetId = null;
   targetingJetId = null;
@@ -2219,6 +2253,33 @@ function frame(nowMs: number): void {
     remoteJets: remoteJets.values(),
   });
   hud.updateFleetList(ownedJets, main, nowMs);
+
+  if (activeMissionBotIds.size > 0 && main) {
+    let closestBot: RemoteJet | null = null;
+    let closestDist = Infinity;
+    for (const botId of activeMissionBotIds) {
+      const rj = remoteJets.get(botId);
+      if (!rj) continue;
+      const d = approxDistanceKm(main.jet.lat, main.jet.lng, rj.jet.lat, rj.jet.lng);
+      if (d < closestDist) {
+        closestDist = d;
+        closestBot = rj;
+      }
+    }
+    if (closestBot) {
+      hud.updateMissionTelemetry({
+        bearingDeg: bearingDegBetween(
+          main.jet.lat,
+          main.jet.lng,
+          closestBot.jet.lat,
+          closestBot.jet.lng
+        ),
+        distanceKm: closestDist,
+        callsign: closestBot.ownerCallsign,
+        cameraBearingDeg,
+      });
+    }
+  }
 
   frameMinimapBuf.length = 0;
   for (const t of ownedTerritories.values()) {

@@ -1,4 +1,6 @@
 import type {
+  BotMissionCompleteEvent,
+  BotMissionStartEvent,
   ClientMessage,
   NetJetHitEvent,
   NetJetRepairEvent,
@@ -20,6 +22,8 @@ export interface MultiplayerCallbacks {
   onTerritoryCaptured: (capture: NetTerritoryCapturedEvent) => void;
   onJetDeleted: (jetId: string, ownerId: string) => void;
   onLoadoutUpdated?: (playerId: string, aircraftId: string, skinId: string) => void;
+  onBotMissionStart?: (mission: BotMissionStartEvent) => void;
+  onBotMissionComplete?: (mission: BotMissionCompleteEvent) => void;
   onPlayerLeft: (playerId: string, onlineCount: number) => void;
   onPlayerDespawned: (playerId: string) => void;
   onPingUpdate?: (rttMs: number | null) => void;
@@ -165,6 +169,12 @@ export class MultiplayerClient {
           break;
         case 'LOADOUT_UPDATED':
           this.callbacks.onLoadoutUpdated?.(msg.playerId, msg.aircraftId, msg.skinId);
+          break;
+        case 'BOT_MISSION_START':
+          this.callbacks.onBotMissionStart?.(msg.mission);
+          break;
+        case 'BOT_MISSION_COMPLETE':
+          this.callbacks.onBotMissionComplete?.(msg.mission);
           break;
         case 'PLAYER_LEFT':
           this.callbacks.onPlayerLeft(msg.playerId, msg.onlineCount);

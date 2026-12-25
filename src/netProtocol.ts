@@ -1,5 +1,35 @@
 import type { BoostPhase, WaypointOrder } from './flightModel';
 
+export const BOT_OWNER_PREFIX = 'bot:';
+
+export function isBotOwnerId(ownerId: string): boolean {
+  return ownerId.startsWith(BOT_OWNER_PREFIX);
+}
+
+export type BotThreatLevel = 'CRITICAL' | 'EXTREME';
+export type BotMissionTier = 'bandit' | 'ace' | 'squadron';
+
+export interface BotMissionStartEvent {
+  missionNumber: number;
+  title: string;
+  objective: string;
+  threatLevel: BotThreatLevel;
+  tier: BotMissionTier;
+  botJetIds: string[];
+  botCallsigns: string[];
+  streak: number;
+  timestampMs: number;
+}
+
+export interface BotMissionCompleteEvent {
+  missionNumber: number;
+  title: string;
+  message: string;
+  warning: string;
+  streak: number;
+  timestampMs: number;
+}
+
 export interface AuthUser {
   id: string;
   email: string;
@@ -211,6 +241,14 @@ export type ServerMessage =
       playerId: string;
       aircraftId: string;
       skinId: string;
+    }
+  | {
+      type: 'BOT_MISSION_START';
+      mission: BotMissionStartEvent;
+    }
+  | {
+      type: 'BOT_MISSION_COMPLETE';
+      mission: BotMissionCompleteEvent;
     }
   | {
       type: 'PLAYER_LEFT';

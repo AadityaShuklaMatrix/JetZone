@@ -1,14 +1,20 @@
-import type {
-  ClientMessage,
-  NetJetHitEvent,
-  NetJetRepairEvent,
-  NetJetState,
-  NetShotEvent,
-  NetTerritory,
-  NetTerritoryCapturedEvent,
-  ServerInfo,
-  ServerMessage,
-  SuggestedSpawn,
+import {
+  BOT_OWNER_PREFIX,
+  isBotOwnerId,
+  type BotMissionCompleteEvent,
+  type BotMissionStartEvent,
+  type BotMissionTier,
+  type BotThreatLevel,
+  type ClientMessage,
+  type NetJetHitEvent,
+  type NetJetRepairEvent,
+  type NetJetState,
+  type NetShotEvent,
+  type NetTerritory,
+  type NetTerritoryCapturedEvent,
+  type ServerInfo,
+  type ServerMessage,
+  type SuggestedSpawn,
 } from '../src/netProtocol';
 import { isLandCoordinate } from '../src/landMask';
 import { hexKey, latLngToHexAxial, snapToWorldHex } from '../src/hexGrid';
@@ -121,6 +127,64 @@ export const TERRITORY_MIN_SEPARATION_KM = 6.0;
 const TERRITORY_GRID_CELL_DEG = 0.1; // ~11.1 km latitude cell for O(1) spatial overlap checks
 const ACTIVITY_BUCKET_DEG = 0.5; // ~55 km coarse activity cell for O(1) active-zone guest spawns
 const MAX_HOT_BUCKETS = 16; // Bounded top-K active buckets so 100k players stay O(1)
+
+export const BOT_MAX_ACTIVE = 64;
+export const BOT_FIRST_SPAWN_DELAY_MS = 10_000;
+export const BOT_RESPAWN_MIN_DELAY_MS = 45_000;
+export const BOT_RESPAWN_MAX_DELAY_MS = 120_000;
+export const BOT_SPAWN_MIN_DIST_KM = 18;
+export const BOT_SPAWN_MAX_DIST_KM = 22;
+export const BOT_DESPAWN_DIST_KM = 85;
+export const BOT_BANDIT_HP = 60;
+export const BOT_BANDIT_SPEED_KMH = 2400;
+export const BOT_TURN_RATE_DEG_PER_SEC = 75;
+export const BOT_FIRE_RANGE_KM = 10;
+export const BOT_FIRE_CONE_DEG = 14;
+export const BOT_FIRE_INTERVAL_MS = 450;
+export const BOT_BREAKOFF_DIST_KM = 2.5;
+export const BOT_BREAKOFF_DURATION_MS = 3000;
+export const BOT_PARKED_DEPART_MS = 25_000;
+export const BOT_BROADCAST_MS = 120;
+
+interface ServerBotState {
+  jetId: string;
+  ownerId: string;
+  targetUserId: string;
+  missionNumber: number;
+  tier: BotMissionTier;
+  speedKmh: number;
+  breakOffUntilMs: number;
+  breakOffTurnDir: 1 | -1;
+  lastShotMs: number;
+  lastBroadcastMs: number;
+  targetLostSinceMs: number | null;
+}
+
+interface PlayerBotMissionState {
+  missionNumber: number;
+  streak: number;
+  activeBotIds: Set<string>;
+  nextSpawnAtMs: number;
+}
+
+const MISSION_NUMBER_WORDS = [
+  'ZERO',
+  'ONE',
+  'TWO',
+  'THREE',
+  'FOUR',
+  'FIVE',
+  'SIX',
+  'SEVEN',
+  'EIGHT',
+  'NINE',
+  'TEN',
+];
+
+function formatMissionTitle(missionNumber: number): string {
+  const word = MISSION_NUMBER_WORDS[missionNumber];
+  return word ? `MISSION ${word}` : `MISSION ${missionNumber}`;
+}
 
 const DEFAULT_LAND_HUBS: ReadonlyArray<{ name: string; lat: number; lng: number }> = [
   { name: 'San Francisco', lat: 37.7749, lng: -122.4194 },
@@ -298,6 +362,11 @@ export class GameWorldCore {
   private readonly activityBuckets = new Map<string, ActivityBucket>();
   private readonly territoryActivityMeta = new Map<string, { key: string; lat: number; lng: number }>();
   private readonly topHotBuckets: string[] = [];
+  private readonly onlinePlayerBucket = new Map<string, string>();
+  private readonly onlineBucketPlayers = new Map<string, Set<string>>();
+  private readonly activeBots = new Map<string, ServerBotState>();
+  private readonly playerBotMissions = new Map<string, PlayerBotMissionState>();
+  private botSeq = 0;
   private spawnSeedSeq = 0;
   private readonly jets = new Map<string, NetJetState>();
   private readonly connected = new Map<string, ClientSocket>();
@@ -961,6 +1030,7 @@ export class GameWorldCore {
 
   public hasDisconnectedAirborneJets(): boolean {
     for (const j of this.jets.values()) {
+      if (isBotOwnerId(j.ownerId)) continue;
       if (j.flying && !this.connected.has(j.ownerId)) {
         return true;
       }
@@ -970,6 +1040,7 @@ export class GameWorldCore {
 
   public hasRepairingJets(): boolean {
     for (const j of this.jets.values()) {
+      if (isBotOwnerId(j.ownerId)) continue;
       if (!j.flying && j.hp > 0 && j.hp < j.maxHp) {
         return true;
       }
@@ -991,9 +1062,14 @@ export class GameWorldCore {
     return earliest;
   }
 
+  public hasActiveBotsOrMissions(): boolean {
+    return this.connected.size > 0 && (this.activeBots.size > 0 || this.playerBotMissions.size > 0);
+  }
+
   public hasActiveSimulation(): boolean {
     return (
       this.activeBullets.length > 0 ||
+      this.hasActiveBotsOrMissions() ||
       this.hasDisconnectedAirborneJets() ||
       this.hasRepairingJets() ||
       this.pendingDisconnectCleanupMs.size > 0
@@ -1126,6 +1202,9 @@ export class GameWorldCore {
     this.connected.delete(userId);
     this.socketRateLimits.delete(userId);
     this.lastChatAtMs.delete(userId);
+    this.removeOnlinePlayerBucket(userId);
+    this.despawnBotsForPlayer(userId);
+    this.playerBotMissions.delete(userId);
 
     const now = Date.now();
     const account = this.accounts.get(userId);
@@ -1510,6 +1589,10 @@ export class GameWorldCore {
         jets: joinedJets,
         ...(replacedTerritoryId ? { replacedTerritoryId } : {}),
       });
+      this.updateOnlinePlayerBucket(account.id, terr.centerLat, terr.centerLng);
+      if (joinedJets.some((j) => j.flying)) {
+        this.ensureBotMissionScheduled(account.id, now);
+      }
     } else if (msg.type === 'JET_UPDATE') {
       const j = msg.jet;
       if (!j || typeof j !== 'object' || typeof j.id !== 'string' || j.id.length === 0 || j.id.length > 96) {
@@ -1589,6 +1672,10 @@ export class GameWorldCore {
       };
       this.jets.set(stamped.id, stamped);
       this.persistence.saveJet(stamped);
+      this.updateOnlinePlayerBucket(account.id, stamped.lat, stamped.lng);
+      if (stamped.flying) {
+        this.ensureBotMissionScheduled(account.id, now);
+      }
 
       this.broadcastExcept(account.id, {
         type: 'JET_STATE',
@@ -1702,6 +1789,10 @@ export class GameWorldCore {
       this.stepBullets(nowMs, bulletDtSec);
     }
 
+    if (this.hasActiveBotsOrMissions()) {
+      this.stepBots(nowMs, bulletDtSec);
+    }
+
     if (this.hasDisconnectedAirborneJets()) {
       this.stepDisconnectedAutopilot(nowMs, autopilotDtSec);
     }
@@ -1813,72 +1904,118 @@ export class GameWorldCore {
           this.broadcastAll({ type: 'JET_HIT', hit: hitEvent });
 
           if (destroyed) {
-            this.jets.delete(targetJet.id);
-            this.jetAmmo.delete(targetJet.id);
-            this.persistence.deleteJet(targetJet.id);
+            if (isBotOwnerId(targetJet.ownerId)) {
+              this.handleBotDestroyed(targetJet, nowMs);
+            } else {
+              this.jets.delete(targetJet.id);
+              this.jetAmmo.delete(targetJet.id);
+              this.persistence.deleteJet(targetJet.id);
 
-            const attacker = this.accounts.get(b.ownerId);
-            let capturedTerritory: NetTerritory | null = null;
-            let spawnedJet: NetJetState | null = null;
+              const attackerIsBot = isBotOwnerId(b.ownerId);
+              const attacker = attackerIsBot ? undefined : this.accounts.get(b.ownerId);
+              let capturedTerritory: NetTerritory | null = null;
+              let spawnedJet: NetJetState | null = null;
 
-            const parentTerr = this.territories.get(targetJet.parentTerritoryId);
-            if (parentTerr && parentTerr.ownerId === targetJet.ownerId && attacker) {
-              parentTerr.ownerId = attacker.id;
-              parentTerr.ownerCallsign = attacker.callsign;
-              this.persistence.saveTerritory(parentTerr);
-              capturedTerritory = { ...parentTerr };
+              const parentTerr = this.territories.get(targetJet.parentTerritoryId);
+              if (parentTerr && parentTerr.ownerId === targetJet.ownerId) {
+                if (attacker) {
+                  parentTerr.ownerId = attacker.id;
+                  parentTerr.ownerCallsign = attacker.callsign;
+                  this.persistence.saveTerritory(parentTerr);
+                  capturedTerritory = { ...parentTerr };
 
-              const jetSeq = attacker.nextJetSeq++;
-              this.persistence.saveAccount(attacker);
+                  const jetSeq = attacker.nextJetSeq++;
+                  this.persistence.saveAccount(attacker);
 
-              const attackerLoadout = this.getValidatedAccountLoadout(attacker);
-              spawnedJet = {
-                id: `${attacker.id}-j${jetSeq}`,
-                ownerId: attacker.id,
-                ownerCallsign: attacker.callsign,
-                parentTerritoryId: parentTerr.id,
-                label: `J${jetSeq}`,
-                lat: parentTerr.centerLat,
-                lng: parentTerr.centerLng,
-                headingDeg: 0,
-                speedKmh: 0,
-                turnRateDegPerSec: 0,
-                flying: false,
-                landedTerritoryId: parentTerr.id,
-                pitStopTimerSec: null,
-                hp: 100,
-                maxHp: 100,
-                boostPhase: 'ready',
-                boostTimerSec: 15,
-                waypoint: null,
-                aircraftId: attackerLoadout.aircraftId,
-                skinId: attackerLoadout.skinId,
+                  const attackerLoadout = this.getValidatedAccountLoadout(attacker);
+                  spawnedJet = {
+                    id: `${attacker.id}-j${jetSeq}`,
+                    ownerId: attacker.id,
+                    ownerCallsign: attacker.callsign,
+                    parentTerritoryId: parentTerr.id,
+                    label: `J${jetSeq}`,
+                    lat: parentTerr.centerLat,
+                    lng: parentTerr.centerLng,
+                    headingDeg: 0,
+                    speedKmh: 0,
+                    turnRateDegPerSec: 0,
+                    flying: false,
+                    landedTerritoryId: parentTerr.id,
+                    pitStopTimerSec: null,
+                    hp: 100,
+                    maxHp: 100,
+                    boostPhase: 'ready',
+                    boostTimerSec: 15,
+                    waypoint: null,
+                    aircraftId: attackerLoadout.aircraftId,
+                    skinId: attackerLoadout.skinId,
+                    timestampMs: nowMs,
+                  };
+                  this.jets.set(spawnedJet.id, spawnedJet);
+                  this.persistence.saveJet(spawnedJet);
+                } else if (attackerIsBot) {
+                  // Bots never steal a player's hex base; deploy a fresh replacement jet at home base.
+                  const victim = this.accounts.get(targetJet.ownerId);
+                  if (victim) {
+                    const jetSeq = victim.nextJetSeq++;
+                    this.persistence.saveAccount(victim);
+                    const victimLoadout = this.getValidatedAccountLoadout(victim);
+                    spawnedJet = {
+                      id: `${victim.id}-j${jetSeq}`,
+                      ownerId: victim.id,
+                      ownerCallsign: victim.callsign,
+                      parentTerritoryId: parentTerr.id,
+                      label: `J${jetSeq}`,
+                      lat: parentTerr.centerLat,
+                      lng: parentTerr.centerLng,
+                      headingDeg: 0,
+                      speedKmh: 0,
+                      turnRateDegPerSec: 0,
+                      flying: false,
+                      landedTerritoryId: parentTerr.id,
+                      pitStopTimerSec: null,
+                      hp: 100,
+                      maxHp: 100,
+                      boostPhase: 'ready',
+                      boostTimerSec: 15,
+                      waypoint: null,
+                      aircraftId: victimLoadout.aircraftId,
+                      skinId: victimLoadout.skinId,
+                      timestampMs: nowMs,
+                    };
+                    this.jets.set(spawnedJet.id, spawnedJet);
+                    this.persistence.saveJet(spawnedJet);
+                  }
+                  const mission = this.playerBotMissions.get(targetJet.ownerId);
+                  if (mission) {
+                    mission.streak = 0;
+                    mission.nextSpawnAtMs = nowMs + this.nextRandomBotDelayMs();
+                  }
+                  this.despawnBotsForPlayer(targetJet.ownerId);
+                }
+              }
+
+              let victimRemainingJets = 0;
+              for (const j of this.jets.values()) {
+                if (j.ownerId === targetJet.ownerId) victimRemainingJets++;
+              }
+
+              const captureEvent: NetTerritoryCapturedEvent = {
+                destroyedJetId: targetJet.id,
+                destroyedJetLabel: targetJet.label,
+                victimOwnerId: targetJet.ownerId,
+                victimCallsign: targetJet.ownerCallsign,
+                attackerOwnerId: b.ownerId,
+                attackerCallsign: b.attackerCallsign,
+                capturedTerritory,
+                spawnedJet,
+                victimWipedOut: victimRemainingJets === 0,
+                respawnDelaySec: WIPEOUT_RESPAWN_DELAY_SEC,
                 timestampMs: nowMs,
               };
-              this.jets.set(spawnedJet.id, spawnedJet);
-              this.persistence.saveJet(spawnedJet);
+              this.broadcastAll({ type: 'TERRITORY_CAPTURED', capture: captureEvent });
             }
-
-            let victimRemainingJets = 0;
-            for (const j of this.jets.values()) {
-              if (j.ownerId === targetJet.ownerId) victimRemainingJets++;
-            }
-
-            const captureEvent: NetTerritoryCapturedEvent = {
-              destroyedJetId: targetJet.id,
-              destroyedJetLabel: targetJet.label,
-              victimOwnerId: targetJet.ownerId,
-              victimCallsign: targetJet.ownerCallsign,
-              attackerOwnerId: b.ownerId,
-              attackerCallsign: b.attackerCallsign,
-              capturedTerritory,
-              spawnedJet,
-              victimWipedOut: victimRemainingJets === 0,
-              respawnDelaySec: WIPEOUT_RESPAWN_DELAY_SEC,
-              timestampMs: nowMs,
-            };
-            this.broadcastAll({ type: 'TERRITORY_CAPTURED', capture: captureEvent });
-          } else {
+          } else if (!isBotOwnerId(targetJet.ownerId)) {
             this.persistence.saveJet(targetJet);
           }
 
@@ -1900,6 +2037,7 @@ export class GameWorldCore {
     if (shouldPersist) this.lastAutopilotPersistMs = nowMs;
 
     for (const jet of this.jets.values()) {
+      if (isBotOwnerId(jet.ownerId)) continue;
       if (!jet.flying || this.connected.has(jet.ownerId)) continue;
 
       const home = this.pickReturnHomeTerritory(jet.ownerId, jet);
@@ -1967,6 +2105,7 @@ export class GameWorldCore {
 
   private stepRepairs(nowMs: number): void {
     for (const j of this.jets.values()) {
+      if (isBotOwnerId(j.ownerId)) continue;
       if (!j.flying && j.hp > 0 && j.hp < j.maxHp) {
         j.hp = Math.min(j.maxHp, j.hp + REPAIR_HP_PER_TICK);
         j.timestampMs = nowMs;
@@ -1979,6 +2118,380 @@ export class GameWorldCore {
           timestampMs: nowMs,
         };
         this.broadcastAll({ type: 'JET_REPAIR', repair: repairEvent });
+      }
+    }
+  }
+
+  // ---- O(1) Lone-Pilot Detection & Authoritative Enemy Bot Intercepts ----
+
+  public getActiveBotCount(): number {
+    return this.activeBots.size;
+  }
+
+  private updateOnlinePlayerBucket(userId: string, lat: number, lng: number): void {
+    const { latCell, lngCell } = this.getActivityBucketCoords(lat, lng);
+    const nextKey = `${latCell},${lngCell}`;
+    const prevKey = this.onlinePlayerBucket.get(userId);
+    if (prevKey === nextKey) return;
+
+    if (prevKey) {
+      const prevSet = this.onlineBucketPlayers.get(prevKey);
+      if (prevSet) {
+        prevSet.delete(userId);
+        if (prevSet.size === 0) this.onlineBucketPlayers.delete(prevKey);
+      }
+    }
+    let nextSet = this.onlineBucketPlayers.get(nextKey);
+    if (!nextSet) {
+      nextSet = new Set<string>();
+      this.onlineBucketPlayers.set(nextKey, nextSet);
+    }
+    nextSet.add(userId);
+    this.onlinePlayerBucket.set(userId, nextKey);
+  }
+
+  private removeOnlinePlayerBucket(userId: string): void {
+    const prevKey = this.onlinePlayerBucket.get(userId);
+    if (!prevKey) return;
+    this.onlinePlayerBucket.delete(userId);
+    const prevSet = this.onlineBucketPlayers.get(prevKey);
+    if (prevSet) {
+      prevSet.delete(userId);
+      if (prevSet.size === 0) this.onlineBucketPlayers.delete(prevKey);
+    }
+  }
+
+  /**
+   * O(1) check: returns true if no other connected human player is in the 3x3 ~55km
+   * neighborhood around (lat, lng).
+   */
+  public isPlayerLone(userId: string, lat: number, lng: number): boolean {
+    if (this.connected.size <= 1) return true;
+    const { latCell, lngCell } = this.getActivityBucketCoords(lat, lng);
+    for (let dLat = -1; dLat <= 1; dLat++) {
+      for (let dLng = -1; dLng <= 1; dLng++) {
+        const set = this.onlineBucketPlayers.get(`${latCell + dLat},${lngCell + dLng}`);
+        if (!set) continue;
+        for (const uid of set) {
+          if (uid !== userId && this.connected.has(uid)) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  private ensureBotMissionScheduled(userId: string, nowMs: number): void {
+    if (this.playerBotMissions.has(userId)) return;
+    this.playerBotMissions.set(userId, {
+      missionNumber: 0,
+      streak: 0,
+      activeBotIds: new Set<string>(),
+      nextSpawnAtMs: nowMs + BOT_FIRST_SPAWN_DELAY_MS,
+    });
+  }
+
+  private nextRandomBotDelayMs(): number {
+    const span = BOT_RESPAWN_MAX_DELAY_MS - BOT_RESPAWN_MIN_DELAY_MS;
+    return BOT_RESPAWN_MIN_DELAY_MS + Math.floor(Math.random() * (span + 1));
+  }
+
+  private findAirborneJetForUser(userId: string): NetJetState | null {
+    for (const j of this.jets.values()) {
+      if (j.ownerId === userId && j.flying && j.hp > 0) {
+        return j;
+      }
+    }
+    return null;
+  }
+
+  private despawnSingleBot(jetId: string): void {
+    const bot = this.activeBots.get(jetId);
+    if (!bot) return;
+    this.activeBots.delete(jetId);
+    this.jets.delete(jetId);
+    const mission = this.playerBotMissions.get(bot.targetUserId);
+    if (mission) {
+      mission.activeBotIds.delete(jetId);
+    }
+    this.broadcastAll({
+      type: 'JET_DELETED',
+      jetId,
+      ownerId: bot.ownerId,
+    });
+  }
+
+  private despawnBotsForPlayer(userId: string): void {
+    const mission = this.playerBotMissions.get(userId);
+    if (!mission || mission.activeBotIds.size === 0) return;
+    const ids = Array.from(mission.activeBotIds);
+    for (const id of ids) {
+      this.despawnSingleBot(id);
+    }
+  }
+
+  private spawnBotMission(userId: string, targetJet: NetJetState, mission: PlayerBotMissionState, nowMs: number): void {
+    if (this.activeBots.size >= BOT_MAX_ACTIVE) return;
+    const targetSock = this.connected.get(userId);
+    if (!targetSock) return;
+
+    mission.missionNumber += 1;
+    const missionNum = mission.missionNumber;
+    const seq = ++this.botSeq;
+    const botOwnerId = `${BOT_OWNER_PREFIX}${seq}`;
+    const botJetId = `${botOwnerId}-j1`;
+    const callsign = `BANDIT-${String(missionNum).padStart(2, '0')}`;
+
+    const spawnBearing = wrapHeadingDeg(targetJet.headingDeg + (seq % 2 === 0 ? 40 : -40));
+    const spawnDistKm =
+      BOT_SPAWN_MIN_DIST_KM + (seq % 5) * ((BOT_SPAWN_MAX_DIST_KM - BOT_SPAWN_MIN_DIST_KM) / 4);
+    const spawnPos = advanceCoords(targetJet.lat, targetJet.lng, spawnBearing, spawnDistKm * 1000);
+    const headingToTarget = bearingDegBetween(spawnPos.lat, spawnPos.lng, targetJet.lat, targetJet.lng);
+
+    const botJet: NetJetState = {
+      id: botJetId,
+      ownerId: botOwnerId,
+      ownerCallsign: callsign,
+      parentTerritoryId: '',
+      label: 'AI',
+      lat: spawnPos.lat,
+      lng: spawnPos.lng,
+      headingDeg: headingToTarget,
+      speedKmh: BOT_BANDIT_SPEED_KMH,
+      turnRateDegPerSec: 0,
+      flying: true,
+      landedTerritoryId: null,
+      pitStopTimerSec: null,
+      hp: BOT_BANDIT_HP,
+      maxHp: BOT_BANDIT_HP,
+      boostPhase: 'ready',
+      boostTimerSec: 15,
+      waypoint: null,
+      aircraftId: 'interceptor-mk1',
+      skinId: 'stealth-dark',
+      timestampMs: nowMs,
+    };
+
+    const botState: ServerBotState = {
+      jetId: botJetId,
+      ownerId: botOwnerId,
+      targetUserId: userId,
+      missionNumber: missionNum,
+      tier: 'bandit',
+      speedKmh: BOT_BANDIT_SPEED_KMH,
+      breakOffUntilMs: 0,
+      breakOffTurnDir: seq % 2 === 0 ? 1 : -1,
+      lastShotMs: nowMs,
+      lastBroadcastMs: nowMs,
+      targetLostSinceMs: null,
+    };
+
+    this.jets.set(botJetId, botJet);
+    this.activeBots.set(botJetId, botState);
+    mission.activeBotIds.add(botJetId);
+
+    this.broadcastAll({ type: 'JET_STATE', jet: botJet });
+
+    const startEvent: BotMissionStartEvent = {
+      missionNumber: missionNum,
+      title: formatMissionTitle(missionNum),
+      objective: 'Destroy incoming enemy aircraft.',
+      threatLevel: 'CRITICAL' as BotThreatLevel,
+      tier: 'bandit',
+      botJetIds: [botJetId],
+      botCallsigns: [callsign],
+      streak: mission.streak,
+      timestampMs: nowMs,
+    };
+    this.sendTo(targetSock, {
+      type: 'BOT_MISSION_START',
+      mission: startEvent,
+    });
+  }
+
+  private handleBotDestroyed(botJet: NetJetState, nowMs: number): void {
+    const bot = this.activeBots.get(botJet.id);
+    this.activeBots.delete(botJet.id);
+    this.jets.delete(botJet.id);
+
+    this.broadcastAll({
+      type: 'JET_DELETED',
+      jetId: botJet.id,
+      ownerId: botJet.ownerId,
+    });
+
+    if (!bot) return;
+    const mission = this.playerBotMissions.get(bot.targetUserId);
+    if (!mission) return;
+    mission.activeBotIds.delete(botJet.id);
+
+    if (mission.activeBotIds.size === 0) {
+      mission.streak += 1;
+      mission.nextSpawnAtMs = nowMs + this.nextRandomBotDelayMs();
+      const targetSock = this.connected.get(bot.targetUserId);
+      if (targetSock) {
+        const completeEvent: BotMissionCompleteEvent = {
+          missionNumber: bot.missionNumber,
+          title: `${formatMissionTitle(bot.missionNumber)} COMPLETE`,
+          message: 'Congratulations! Hostile aircraft destroyed.',
+          warning: 'Stay alert — enemy aircraft spawn at random times.',
+          streak: mission.streak,
+          timestampMs: nowMs,
+        };
+        this.sendTo(targetSock, {
+          type: 'BOT_MISSION_COMPLETE',
+          mission: completeEvent,
+        });
+      }
+    }
+  }
+
+  private stepBots(nowMs: number, dtSec: number): void {
+    // 1. Check scheduled lone-pilot spawns
+    for (const [userId, mission] of this.playerBotMissions) {
+      if (!this.connected.has(userId)) {
+        this.despawnBotsForPlayer(userId);
+        this.playerBotMissions.delete(userId);
+        continue;
+      }
+      if (mission.activeBotIds.size > 0 || nowMs < mission.nextSpawnAtMs) continue;
+
+      const targetJet = this.findAirborneJetForUser(userId);
+      if (!targetJet) {
+        // Player is parked at base — never spawn-camp; re-check shortly
+        mission.nextSpawnAtMs = nowMs + 3000;
+        continue;
+      }
+      if (!this.isPlayerLone(userId, targetJet.lat, targetJet.lng)) {
+        mission.nextSpawnAtMs = nowMs + 10_000;
+        continue;
+      }
+      if (this.activeBots.size >= BOT_MAX_ACTIVE) {
+        mission.nextSpawnAtMs = nowMs + 10_000;
+        continue;
+      }
+      this.spawnBotMission(userId, targetJet, mission, nowMs);
+    }
+
+    // 2. Step all active bots (3-rule AI: intercept, fire in cone, break-off & re-engage)
+    for (const bot of Array.from(this.activeBots.values())) {
+      const botJet = this.jets.get(bot.jetId);
+      if (!botJet) {
+        this.activeBots.delete(bot.jetId);
+        continue;
+      }
+      if (!this.connected.has(bot.targetUserId)) {
+        this.despawnSingleBot(bot.jetId);
+        continue;
+      }
+
+      const targetJet = this.findAirborneJetForUser(bot.targetUserId);
+      let turnRate = 0;
+
+      if (!targetJet) {
+        // Target landed safely — orbit wide and depart after BOT_PARKED_DEPART_MS
+        if (bot.targetLostSinceMs === null) {
+          bot.targetLostSinceMs = nowMs;
+        } else if (nowMs - bot.targetLostSinceMs >= BOT_PARKED_DEPART_MS) {
+          const mission = this.playerBotMissions.get(bot.targetUserId);
+          this.despawnSingleBot(bot.jetId);
+          if (mission && mission.activeBotIds.size === 0) {
+            mission.nextSpawnAtMs = nowMs + this.nextRandomBotDelayMs();
+          }
+          continue;
+        }
+        const orbitTurn = BOT_TURN_RATE_DEG_PER_SEC * 0.45 * bot.breakOffTurnDir;
+        botJet.headingDeg = wrapHeadingDeg(botJet.headingDeg + orbitTurn * dtSec);
+        turnRate = orbitTurn;
+      } else {
+        const targetPos = estimateJetPos(targetJet, nowMs);
+        const distKm = approxDistanceKm(botJet.lat, botJet.lng, targetPos.lat, targetPos.lng);
+
+        if (distKm > BOT_DESPAWN_DIST_KM) {
+          if (bot.targetLostSinceMs === null) {
+            bot.targetLostSinceMs = nowMs;
+          } else if (nowMs - bot.targetLostSinceMs >= 20_000) {
+            const mission = this.playerBotMissions.get(bot.targetUserId);
+            this.despawnSingleBot(bot.jetId);
+            if (mission && mission.activeBotIds.size === 0) {
+              mission.nextSpawnAtMs = nowMs + this.nextRandomBotDelayMs();
+            }
+            continue;
+          }
+        } else {
+          bot.targetLostSinceMs = null;
+        }
+
+        if (distKm < BOT_BREAKOFF_DIST_KM && nowMs >= bot.breakOffUntilMs) {
+          bot.breakOffUntilMs = nowMs + BOT_BREAKOFF_DURATION_MS;
+          bot.breakOffTurnDir = bot.breakOffTurnDir === 1 ? -1 : 1;
+        }
+
+        if (nowMs < bot.breakOffUntilMs) {
+          const stepDeg = BOT_TURN_RATE_DEG_PER_SEC * dtSec * bot.breakOffTurnDir;
+          botJet.headingDeg = wrapHeadingDeg(botJet.headingDeg + stepDeg);
+          turnRate = BOT_TURN_RATE_DEG_PER_SEC * bot.breakOffTurnDir;
+        } else {
+          const desiredBearing = bearingDegBetween(
+            botJet.lat,
+            botJet.lng,
+            targetPos.lat,
+            targetPos.lng
+          );
+          const delta = shortestAngleDeltaDeg(botJet.headingDeg, desiredBearing);
+          const maxStep = BOT_TURN_RATE_DEG_PER_SEC * dtSec;
+          if (Math.abs(delta) > 0.5) {
+            const clamped = Math.max(-maxStep, Math.min(maxStep, delta));
+            botJet.headingDeg = wrapHeadingDeg(botJet.headingDeg + clamped);
+            turnRate = clamped / dtSec;
+          }
+
+          // Fire cannon burst when lined up within range & cone
+          if (
+            distKm <= BOT_FIRE_RANGE_KM &&
+            Math.abs(delta) <= BOT_FIRE_CONE_DEG &&
+            nowMs - bot.lastShotMs >= BOT_FIRE_INTERVAL_MS
+          ) {
+            bot.lastShotMs = nowMs;
+            const shotSpeed = Math.min(BULLET_MAX_SPEED_KMH, bot.speedKmh + 2200);
+            const stampedShot: NetShotEvent = {
+              ownerId: bot.ownerId,
+              jetId: botJet.id,
+              lat: botJet.lat,
+              lng: botJet.lng,
+              headingDeg: botJet.headingDeg,
+              speedKmh: shotSpeed,
+              timestampMs: nowMs,
+            };
+            this.broadcastAll({ type: 'SHOT_FIRED', shot: stampedShot });
+            this.activeBullets.push({
+              ownerId: bot.ownerId,
+              attackerCallsign: botJet.ownerCallsign,
+              jetId: botJet.id,
+              lat: stampedShot.lat,
+              lng: stampedShot.lng,
+              headingDeg: stampedShot.headingDeg,
+              speedKmh: stampedShot.speedKmh,
+              traveledKm: 0,
+              maxRangeKm: BULLET_MAX_RANGE_KM,
+              damage: BULLET_DAMAGE,
+            });
+          }
+        }
+      }
+
+      botJet.speedKmh = bot.speedKmh;
+      botJet.turnRateDegPerSec = turnRate;
+      const distMeters = ((botJet.speedKmh * 1000) / 3600) * dtSec;
+      const next = advanceCoords(botJet.lat, botJet.lng, botJet.headingDeg, distMeters);
+      botJet.lat = next.lat;
+      botJet.lng = next.lng;
+      botJet.timestampMs = nowMs;
+
+      if (nowMs - bot.lastBroadcastMs >= BOT_BROADCAST_MS) {
+        bot.lastBroadcastMs = nowMs;
+        this.broadcastAll({ type: 'JET_STATE', jet: botJet });
       }
     }
   }
