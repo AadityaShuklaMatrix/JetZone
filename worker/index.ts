@@ -4,7 +4,6 @@ import {
   authenticateRequest,
   handleAuthRequest,
   isAllowedOrigin,
-  type AuthEnv,
 } from '../server/auth';
 import {
   ApproxGeoHint,
@@ -16,16 +15,16 @@ import {
   WorldPersistence,
 } from '../server/gameWorld';
 import type { NetJetState, NetTerritory, ServerInfo } from '../src/netProtocol';
-import { parseServerGameConfigOverrides } from '../server/serverGameConfig';
+import { handleAdminConfigRequest, type AdminConfigEnv } from '../server/adminConfig';
+import type { ServerGameConfig } from '../server/serverGameConfig';
 import { D1AccountStore } from './d1AccountStore';
+import { D1ConfigStore } from './d1ConfigStore';
 import { withSecurityHeaders } from './securityHeaders';
 
-export interface Env extends AuthEnv {
+export interface Env extends AdminConfigEnv {
   GAME_WORLD: DurableObjectNamespace<GameWorld>;
   ACCOUNTS_DB?: D1Database;
   ASSETS: Fetcher;
-  /** Optional private JSON string in Cloudflare Dashboard Secrets/Variables to override DEFAULT_SERVER_GAME_CONFIG live */
-  GAME_CONFIG_OVERRIDES?: string;
 }
 
 const OFFLINE_ALARM_MS = 1000;
@@ -245,8 +244,16 @@ export class GameWorld extends DurableObject<Env> {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
       const persistence = new SqliteWorldPersistence(ctx.storage.sql, Boolean(env.ACCOUNTS_DB));
-      const gameConfig = parseServerGameConfigOverrides(env.GAME_CONFIG_OVERRIDES);
-      this.world = new GameWorldCore(persistence, gameConfig);
+      let initialConfig: ServerGameConfig | undefined;
+      if (env.ACCOUNTS_DB) {
+        try {
+          const latest = await new D1ConfigStore(env.ACCOUNTS_DB).getLatest();
+          if (latest) initialConfig = latest.config;
+        } catch {
+          // Table may not exist yet before migration 0003; safely use defaults
+        }
+      }
+      this.world = new GameWorldCore(persistence, initialConfig);
 
       // Re-attach any hibernated WebSocket clients seamlessly
       for (const ws of ctx.getWebSockets()) {
@@ -437,6 +444,22 @@ export class GameWorld extends DurableObject<Env> {
       return new Response('ok');
     }
 
+    if (url.pathname === '/internal/config-reload' && request.method === 'POST') {
+      try {
+        const body = (await request.json()) as {
+          config?: ServerGameConfig;
+          version?: number;
+        };
+        if (body && body.config && typeof body.config === 'object') {
+          this.world.updateConfig(body.config, body.version);
+          await this.syncSimulationLoop();
+        }
+      } catch {
+        // Ignore malformed internal config reload
+      }
+      return new Response('ok');
+    }
+
     if (url.pathname === '/internal/disconnect' && request.method === 'POST') {
       try {
         const body = (await request.json()) as { userId?: string };
@@ -570,9 +593,36 @@ export class GameWorld extends DurableObject<Env> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === '/ws' || url.pathname.startsWith('/api/')) {
+    if (
+      url.pathname === '/ws' ||
+      url.pathname.startsWith('/api/') ||
+      url.pathname === '/admin/config'
+    ) {
       const id = env.GAME_WORLD.idFromName(DO_WORLD_NAME);
       const stub = env.GAME_WORLD.get(id, { locationHint: DO_LOCATION_HINT });
+
+      // Private Admin Live Config UI & API (backed by Cloudflare D1 + zero-disconnect DO hot-reload)
+      if (url.pathname === '/admin/config' || url.pathname.startsWith('/api/admin/config')) {
+        if (!env.ACCOUNTS_DB) {
+          return new Response(
+            JSON.stringify({ error: 'ACCOUNTS_DB (D1) is not bound.' }),
+            {
+              status: 503,
+              headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+            }
+          );
+        }
+        const configStore = new D1ConfigStore(env.ACCOUNTS_DB);
+        return handleAdminConfigRequest(request, configStore, env, {
+          onConfigApplied: async (config, version) => {
+            await stub.fetch('https://internal/internal/config-reload', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ config, version }),
+            });
+          },
+        });
+      }
       const cf = (
         request as Request & {
           cf?: {

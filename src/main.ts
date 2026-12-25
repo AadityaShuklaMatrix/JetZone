@@ -667,6 +667,22 @@ function hydrateLocalJetFromNet(net: NetJetState): LocalJet {
 }
 
 const mp = new MultiplayerClient({
+  onConfigUpdate: (config) => {
+    applyActiveGameConfig(config);
+    const minCruise = ACTIVE_GAME_CONFIG.flight.minCruiseSpeedKmh;
+    const maxCruise = ACTIVE_GAME_CONFIG.flight.maxCruiseSpeedKmh;
+    for (const owned of ownedJets) {
+      owned.jet.throttleSpeedKmh = Math.max(
+        minCruise,
+        Math.min(maxCruise, owned.jet.throttleSpeedKmh)
+      );
+      owned.gun.maxAmmo = ACTIVE_GAME_CONFIG.weapons.bulletMaxAmmo;
+      if (owned.gun.ammo > owned.gun.maxAmmo) {
+        owned.gun.ammo = owned.gun.maxAmmo;
+      }
+    }
+    hud.syncGameConfig();
+  },
   onWelcome: (msg) => {
     if (msg.config) {
       applyActiveGameConfig(msg.config);

@@ -13,7 +13,100 @@ import {
   WorldPersistence,
 } from './gameWorld';
 import type { NetJetState, NetTerritory } from '../src/netProtocol';
-import { parseServerGameConfigOverrides } from './serverGameConfig';
+import { handleAdminConfigRequest } from './adminConfig';
+import type { ConfigStore, StoredGameConfigSummary, StoredGameConfigVersion } from './configStore';
+import {
+  cloneServerGameConfig,
+  resolveServerGameConfig,
+  type PartialServerGameConfig,
+  type ServerGameConfig,
+} from './serverGameConfig';
+
+class LocalJsonConfigStore implements ConfigStore {
+  private readonly filePath: string;
+  private versions: StoredGameConfigVersion[] = [];
+
+  constructor(filePath: string) {
+    this.filePath = filePath;
+    this.loadFromDisk();
+  }
+
+  private loadFromDisk(): void {
+    try {
+      if (!fs.existsSync(this.filePath)) return;
+      const raw = fs.readFileSync(this.filePath, 'utf-8');
+      const parsed = JSON.parse(raw) as Array<Partial<StoredGameConfigVersion>>;
+      if (Array.isArray(parsed)) {
+        this.versions = parsed.map((v, idx) => ({
+          version: typeof v.version === 'number' ? v.version : idx + 1,
+          config: resolveServerGameConfig(v.config as PartialServerGameConfig | undefined),
+          note: typeof v.note === 'string' ? v.note : '',
+          updatedBy: typeof v.updatedBy === 'string' ? v.updatedBy : 'admin',
+          createdAtMs: typeof v.createdAtMs === 'number' ? v.createdAtMs : Date.now(),
+        }));
+      }
+    } catch {
+      this.versions = [];
+    }
+  }
+
+  private flushSync(): void {
+    try {
+      fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
+      const tmp = `${this.filePath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(this.versions, null, 2), 'utf-8');
+      fs.renameSync(tmp, this.filePath);
+    } catch {
+      // Ignore local dev flush error
+    }
+  }
+
+  public getLatestSync(): StoredGameConfigVersion | null {
+    if (this.versions.length === 0) return null;
+    const latest = this.versions[this.versions.length - 1];
+    return { ...latest, config: cloneServerGameConfig(latest.config) };
+  }
+
+  public async getLatest(): Promise<StoredGameConfigVersion | null> {
+    return this.getLatestSync();
+  }
+
+  public async saveVersion(
+    config: ServerGameConfig,
+    note: string,
+    updatedBy: string
+  ): Promise<StoredGameConfigVersion> {
+    const next: StoredGameConfigVersion = {
+      version: this.versions.length > 0 ? this.versions[this.versions.length - 1].version + 1 : 1,
+      config: cloneServerGameConfig(config),
+      note: note.trim().slice(0, 140),
+      updatedBy: updatedBy.trim().slice(0, 40) || 'admin',
+      createdAtMs: Date.now(),
+    };
+    this.versions.push(next);
+    this.flushSync();
+    return { ...next, config: cloneServerGameConfig(next.config) };
+  }
+
+  public async getVersion(version: number): Promise<StoredGameConfigVersion | null> {
+    const found = this.versions.find((v) => v.version === version);
+    if (!found) return null;
+    return { ...found, config: cloneServerGameConfig(found.config) };
+  }
+
+  public async listHistory(limit = 20): Promise<StoredGameConfigSummary[]> {
+    const clamped = Math.max(1, Math.min(50, Math.floor(limit)));
+    return this.versions
+      .slice(-clamped)
+      .reverse()
+      .map(({ version, note, updatedBy, createdAtMs }) => ({
+        version,
+        note,
+        updatedBy,
+        createdAtMs,
+      }));
+  }
+}
 
 class LocalJsonPersistence implements WorldPersistence {
   private readonly filePath: string;
@@ -154,12 +247,14 @@ export function globeJetWsPlugin(): Plugin {
       if (!server.httpServer) return;
 
       const dataPath = path.resolve(process.cwd(), 'data', 'local-world.json');
+      const configPath = path.resolve(process.cwd(), 'data', 'local-config.json');
       const persistence = new LocalJsonPersistence(dataPath);
-      const gameConfig = parseServerGameConfigOverrides(process.env.GAME_CONFIG_OVERRIDES);
-      const world = new GameWorldCore(persistence, gameConfig);
+      const configStore = new LocalJsonConfigStore(configPath);
+      const initialConfig = configStore.getLatestSync()?.config;
+      const world = new GameWorldCore(persistence, initialConfig);
       const wss = new WebSocketServer({
         noServer: true,
-        maxPayload: gameConfig.server.maxWsMessageBytes,
+        maxPayload: world.getConfig().server.maxWsMessageBytes,
       });
 
       let simTimer: ReturnType<typeof setInterval> | null = null;
@@ -174,7 +269,7 @@ export function globeJetWsPlugin(): Plugin {
                 clearInterval(simTimer);
                 simTimer = null;
               }
-            }, gameConfig.server.simTickMs);
+            }, world.getConfig().server.simTickMs);
           }
         } else if (simTimer !== null) {
           clearInterval(simTimer);
@@ -185,9 +280,46 @@ export function globeJetWsPlugin(): Plugin {
       // Resume any pending returning jets or repairs from previous dev run
       syncSimTimer();
 
-      // Mount /api/net-info and /api/auth/* routes on Vite's HTTP middleware
+      // Mount /admin/config, /api/admin/config*, /api/net-info and /api/auth/* routes on Vite's HTTP middleware
       server.middlewares.use(async (req, res, next) => {
         const rawUrl = req.url ?? '';
+        if (rawUrl === '/admin/config' || rawUrl.startsWith('/api/admin/config')) {
+          try {
+            const host = req.headers.host || '127.0.0.1:5173';
+            const fullUrl = `http://${host}${rawUrl}`;
+            const headers = new Headers();
+            for (const [k, v] of Object.entries(req.headers)) {
+              if (typeof v === 'string') headers.set(k, v);
+              else if (Array.isArray(v)) headers.set(k, v.join(', '));
+            }
+            const body = await readNodeRequestBody(req);
+            const webReq = new Request(fullUrl, {
+              method: req.method || 'GET',
+              headers,
+              body,
+            });
+            const webRes = await handleAdminConfigRequest(
+              webReq,
+              configStore,
+              {
+                ADMIN_TOKEN: process.env.ADMIN_TOKEN || 'dev-admin',
+                APP_ORIGIN: process.env.APP_ORIGIN,
+              },
+              {
+                onConfigApplied: (config, version) => {
+                  world.updateConfig(config, version);
+                  syncSimTimer();
+                },
+              }
+            );
+            await sendWebResponseToNode(webRes, res);
+          } catch (err) {
+            res.statusCode = 500;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Admin config error' }));
+          }
+          return;
+        }
         if (rawUrl === '/api/net-info' && (req.method === 'GET' || !req.method)) {
           res.statusCode = 200;
           res.setHeader('Content-Type', 'application/json');

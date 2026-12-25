@@ -199,6 +199,12 @@ export type ServerMessage =
       jets: NetJetState[];
     }
   | {
+      type: 'CONFIG_UPDATE';
+      config: ClientGameConfig;
+      version: number;
+      timestampMs: number;
+    }
+  | {
       type: 'JOIN_REJECTED';
       reason: 'overlap' | 'water' | 'invalid';
       territoryId: string;

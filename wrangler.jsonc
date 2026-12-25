@@ -3,12 +3,11 @@
   "name": "jetzone",
   "main": "worker/index.ts",
   "compatibility_date": "2026-04-01",
-  "keep_vars": true,
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/ws"]
+    "run_worker_first": ["/api/*", "/ws", "/admin/*"]
   },
   "durable_objects": {
     "bindings": [

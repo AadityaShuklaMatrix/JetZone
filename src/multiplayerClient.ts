@@ -1,3 +1,4 @@
+import type { ClientGameConfig } from './gameConfig';
 import type {
   BotMissionCompleteEvent,
   BotMissionStartEvent,
@@ -13,6 +14,7 @@ import type {
 
 export interface MultiplayerCallbacks {
   onWelcome: (msg: Extract<ServerMessage, { type: 'WELCOME' }>) => void;
+  onConfigUpdate?: (config: ClientGameConfig, version: number) => void;
   onJoinRejected?: (msg: Extract<ServerMessage, { type: 'JOIN_REJECTED' }>) => void;
   onPlayerJoined: (msg: Extract<ServerMessage, { type: 'PLAYER_JOINED' }>) => void;
   onJetState: (jet: NetJetState) => void;
@@ -157,6 +159,9 @@ export class MultiplayerClient {
           break;
         case 'JET_HIT':
           this.callbacks.onJetHit(msg.hit);
+          break;
+        case 'CONFIG_UPDATE':
+          this.callbacks.onConfigUpdate?.(msg.config, msg.version);
           break;
         case 'JET_REPAIR':
           this.callbacks.onJetRepair(msg.repair);

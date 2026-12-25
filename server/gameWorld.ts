@@ -428,8 +428,9 @@ export class GameWorldCore {
   private lastGuestPruneMs = 0;
   private lastDisconnectCleanupMs = 0;
 
-  private readonly config: ServerGameConfig;
-  private readonly limits: DerivedServerLimits;
+  private config: ServerGameConfig;
+  private limits: DerivedServerLimits;
+  private configVersion = 0;
 
   constructor(persistence: WorldPersistence, configOverrides?: PartialServerGameConfig | ServerGameConfig) {
     this.persistence = persistence;
@@ -439,6 +440,34 @@ export class GameWorldCore {
   }
 
   public getConfig(): ServerGameConfig {
+    return this.config;
+  }
+
+  public getConfigVersion(): number {
+    return this.configVersion;
+  }
+
+  /**
+   * Hot-reloads server gameplay config in-place (zero DO restart, zero WebSocket drops)
+   * and broadcasts the client-safe subset to all connected players immediately.
+   */
+  public updateConfig(
+    next: PartialServerGameConfig | ServerGameConfig,
+    version?: number
+  ): ServerGameConfig {
+    this.config = resolveServerGameConfig(next);
+    this.limits = getDerivedServerLimits(this.config);
+    if (typeof version === 'number' && Number.isFinite(version) && version >= 0) {
+      this.configVersion = Math.floor(version);
+    } else {
+      this.configVersion += 1;
+    }
+    this.broadcastAll({
+      type: 'CONFIG_UPDATE',
+      config: toClientGameConfig(this.config),
+      version: this.configVersion,
+      timestampMs: Date.now(),
+    });
     return this.config;
   }
 
