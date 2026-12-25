@@ -1025,6 +1025,7 @@ const mp = new MultiplayerClient({
   onBotMissionComplete: (mission) => {
     activeMissionBotIds.clear();
     hud.showMissionComplete(mission);
+    hud.showToast('✓ Hostile destroyed! Head back to base (L) to recover from damage.', true);
   },
   onLoadoutUpdated: (playerId, aircraftId, skinId) => {
     if (playerId === mp.playerId) {

@@ -259,20 +259,84 @@ describe('Phase 1 — Lone-Pilot Enemy Bot Intercepts & Mission Alerts', () => {
     expect(c1.messages.some((m) => m.type === 'BOT_MISSION_START')).toBe(false);
   });
 
-  it('does NOT spawn-camp a parked lone player', () => {
+  it('spawns 7s after coming online even while parked, orbits base without firing, then intercepts on takeoff', () => {
     const persistence = new MemoryPersistence();
     const world = new GameWorldCore(persistence);
     const u1 = createAccount(world, 'u1', 'PARKED1');
     const c1 = makeMockClient('s1');
     world.handleConnect(u1.id, c1.socket);
 
-    joinAndLaunch(world, u1.id, 'PARKED1', 17.385, 78.4867, false);
+    expect(BOT_FIRST_SPAWN_DELAY_MS).toBe(7000);
+    const { terrId, jetId, centerLat, centerLng } = joinAndLaunch(
+      world,
+      u1.id,
+      'PARKED1',
+      17.385,
+      78.4867,
+      false
+    );
 
-    vi.advanceTimersByTime(BOT_FIRST_SPAWN_DELAY_MS + 5000);
+    vi.advanceTimersByTime(BOT_FIRST_SPAWN_DELAY_MS + 100);
     world.step(Date.now());
 
-    expect(world.getActiveBotCount()).toBe(0);
-    expect(c1.messages.some((m) => m.type === 'BOT_MISSION_START')).toBe(false);
+    // Bot spawns 7s after online even before takeoff
+    expect(world.getActiveBotCount()).toBe(1);
+    expect(c1.messages.some((m) => m.type === 'BOT_MISSION_START')).toBe(true);
+
+    // Let bot fly in and revolve around base while player stays parked — must NEVER fire at parked jet
+    let lastOrbitBot: NetJetState | null = null;
+    for (let step = 0; step < 200; step++) {
+      vi.advanceTimersByTime(200);
+      world.step(Date.now());
+      for (const m of c1.messages) {
+        if (m.type === 'JET_STATE' && isBotOwnerId(m.jet.ownerId)) {
+          lastOrbitBot = m.jet;
+        }
+      }
+    }
+    expect(world.getActiveBotCount()).toBe(1);
+    expect(c1.messages.some((m) => m.type === 'SHOT_FIRED' && isBotOwnerId(m.shot.ownerId))).toBe(false);
+    expect(lastOrbitBot).not.toBeNull();
+    const orbitDist = approxDistKm(centerLat, centerLng, lastOrbitBot!.lat, lastOrbitBot!.lng);
+    expect(orbitDist).toBeGreaterThanOrEqual(2.5);
+    expect(orbitDist).toBeLessThanOrEqual(10);
+
+    // The moment the player takes off, the bot breaks orbit, flies toward them, and fires
+    world.handleMessage(
+      u1.id,
+      JSON.stringify({
+        type: 'JET_UPDATE',
+        jet: {
+          id: jetId,
+          parentTerritoryId: terrId,
+          label: 'J1',
+          lat: centerLat,
+          lng: centerLng,
+          headingDeg: 0,
+          speedKmh: 1500,
+          turnRateDegPerSec: 0,
+          flying: true,
+          landedTerritoryId: null,
+          hp: 100,
+          maxHp: 100,
+          boostPhase: 'ready',
+          boostTimerSec: 15,
+          waypoint: null,
+          timestampMs: Date.now(),
+        },
+      })
+    );
+
+    let firedAfterTakeoff = false;
+    for (let step = 0; step < 80; step++) {
+      vi.advanceTimersByTime(150);
+      world.step(Date.now());
+      if (c1.messages.some((m) => m.type === 'SHOT_FIRED' && isBotOwnerId(m.shot.ownerId))) {
+        firedAfterTakeoff = true;
+        break;
+      }
+    }
+    expect(firedAfterTakeoff).toBe(true);
   });
 
   it('pursues the player, fires real cannon shots, and sends BOT_MISSION_COMPLETE when destroyed', () => {
@@ -390,6 +454,8 @@ describe('Phase 1 — Lone-Pilot Enemy Bot Intercepts & Mission Alerts', () => {
     )!;
     expect(completeMsg.mission.title).toBe('MISSION ONE COMPLETE');
     expect(completeMsg.mission.message.toLowerCase()).toContain('congratulations');
+    expect(completeMsg.mission.message.toLowerCase()).toContain('base');
+    expect(completeMsg.mission.message.toLowerCase()).toContain('recover');
     expect(completeMsg.mission.warning.toLowerCase()).toContain('random times');
     expect(completeMsg.mission.streak).toBe(1);
 

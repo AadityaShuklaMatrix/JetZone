@@ -129,11 +129,12 @@ const ACTIVITY_BUCKET_DEG = 0.5; // ~55 km coarse activity cell for O(1) active-
 const MAX_HOT_BUCKETS = 16; // Bounded top-K active buckets so 100k players stay O(1)
 
 export const BOT_MAX_ACTIVE = 64;
-export const BOT_FIRST_SPAWN_DELAY_MS = 10_000;
+export const BOT_FIRST_SPAWN_DELAY_MS = 7_000;
 export const BOT_RESPAWN_MIN_DELAY_MS = 45_000;
 export const BOT_RESPAWN_MAX_DELAY_MS = 120_000;
 export const BOT_SPAWN_MIN_DIST_KM = 18;
 export const BOT_SPAWN_MAX_DIST_KM = 22;
+export const BOT_BASE_ORBIT_RADIUS_KM = 5.5;
 export const BOT_DESPAWN_DIST_KM = 85;
 export const BOT_BANDIT_HP = 60;
 export const BOT_BANDIT_SPEED_KMH = 2400;
@@ -1162,6 +1163,16 @@ export class GameWorldCore {
       ownTerritories.length === 0 ? this.suggestGuestSpawn(userId, approxGeo) : undefined;
 
     const loadout = this.getValidatedAccountLoadout(account);
+    const nowConnect = Date.now();
+    const anchor = ownJets[0]
+      ? { lat: ownJets[0].lat, lng: ownJets[0].lng }
+      : ownTerritories[0]
+        ? { lat: ownTerritories[0].centerLat, lng: ownTerritories[0].centerLng }
+        : null;
+    if (anchor) {
+      this.updateOnlinePlayerBucket(userId, anchor.lat, anchor.lng);
+      this.ensureBotMissionScheduled(userId, nowConnect);
+    }
     this.sendTo(socket, {
       type: 'WELCOME',
       playerId: account.id,
@@ -1169,7 +1180,7 @@ export class GameWorldCore {
       email: account.email,
       activeAircraftId: loadout.aircraftId,
       activeSkinId: loadout.skinId,
-      serverTimeMs: Date.now(),
+      serverTimeMs: nowConnect,
       onlineCount: this.connected.size,
       ...(serverInfo ? { serverInfo } : {}),
       ...(suggestedSpawn ? { suggestedSpawn } : {}),
@@ -1590,9 +1601,7 @@ export class GameWorldCore {
         ...(replacedTerritoryId ? { replacedTerritoryId } : {}),
       });
       this.updateOnlinePlayerBucket(account.id, terr.centerLat, terr.centerLng);
-      if (joinedJets.some((j) => j.flying)) {
-        this.ensureBotMissionScheduled(account.id, now);
-      }
+      this.ensureBotMissionScheduled(account.id, now);
     } else if (msg.type === 'JET_UPDATE') {
       const j = msg.jet;
       if (!j || typeof j !== 'object' || typeof j.id !== 'string' || j.id.length === 0 || j.id.length > 96) {
@@ -2206,6 +2215,24 @@ export class GameWorldCore {
     return null;
   }
 
+  private findAnyAnchorForUser(userId: string): { lat: number; lng: number; headingDeg: number } | null {
+    const airborne = this.findAirborneJetForUser(userId);
+    if (airborne) {
+      return { lat: airborne.lat, lng: airborne.lng, headingDeg: airborne.headingDeg };
+    }
+    for (const j of this.jets.values()) {
+      if (j.ownerId === userId && j.hp > 0) {
+        return { lat: j.lat, lng: j.lng, headingDeg: j.headingDeg };
+      }
+    }
+    for (const t of this.territories.values()) {
+      if (t.ownerId === userId) {
+        return { lat: t.centerLat, lng: t.centerLng, headingDeg: 0 };
+      }
+    }
+    return null;
+  }
+
   private despawnSingleBot(jetId: string): void {
     const bot = this.activeBots.get(jetId);
     if (!bot) return;
@@ -2231,7 +2258,12 @@ export class GameWorldCore {
     }
   }
 
-  private spawnBotMission(userId: string, targetJet: NetJetState, mission: PlayerBotMissionState, nowMs: number): void {
+  private spawnBotMission(
+    userId: string,
+    targetAnchor: { lat: number; lng: number; headingDeg: number },
+    mission: PlayerBotMissionState,
+    nowMs: number
+  ): void {
     if (this.activeBots.size >= BOT_MAX_ACTIVE) return;
     const targetSock = this.connected.get(userId);
     if (!targetSock) return;
@@ -2243,11 +2275,11 @@ export class GameWorldCore {
     const botJetId = `${botOwnerId}-j1`;
     const callsign = `BANDIT-${String(missionNum).padStart(2, '0')}`;
 
-    const spawnBearing = wrapHeadingDeg(targetJet.headingDeg + (seq % 2 === 0 ? 40 : -40));
+    const spawnBearing = wrapHeadingDeg(targetAnchor.headingDeg + (seq % 2 === 0 ? 40 : -40));
     const spawnDistKm =
       BOT_SPAWN_MIN_DIST_KM + (seq % 5) * ((BOT_SPAWN_MAX_DIST_KM - BOT_SPAWN_MIN_DIST_KM) / 4);
-    const spawnPos = advanceCoords(targetJet.lat, targetJet.lng, spawnBearing, spawnDistKm * 1000);
-    const headingToTarget = bearingDegBetween(spawnPos.lat, spawnPos.lng, targetJet.lat, targetJet.lng);
+    const spawnPos = advanceCoords(targetAnchor.lat, targetAnchor.lng, spawnBearing, spawnDistKm * 1000);
+    const headingToTarget = bearingDegBetween(spawnPos.lat, spawnPos.lng, targetAnchor.lat, targetAnchor.lng);
 
     const botJet: NetJetState = {
       id: botJetId,
@@ -2334,7 +2366,7 @@ export class GameWorldCore {
         const completeEvent: BotMissionCompleteEvent = {
           missionNumber: bot.missionNumber,
           title: `${formatMissionTitle(bot.missionNumber)} COMPLETE`,
-          message: 'Congratulations! Hostile aircraft destroyed.',
+          message: 'Congratulations! Hostile destroyed — head back to base (L) to recover from damage.',
           warning: 'Stay alert — enemy aircraft spawn at random times.',
           streak: mission.streak,
           timestampMs: nowMs,
@@ -2357,13 +2389,13 @@ export class GameWorldCore {
       }
       if (mission.activeBotIds.size > 0 || nowMs < mission.nextSpawnAtMs) continue;
 
-      const targetJet = this.findAirborneJetForUser(userId);
-      if (!targetJet) {
-        // Player is parked at base — never spawn-camp; re-check shortly
-        mission.nextSpawnAtMs = nowMs + 3000;
+      const targetAnchor = this.findAnyAnchorForUser(userId);
+      if (!targetAnchor) {
+        // Player hasn't placed a base yet — re-check shortly
+        mission.nextSpawnAtMs = nowMs + 2000;
         continue;
       }
-      if (!this.isPlayerLone(userId, targetJet.lat, targetJet.lng)) {
+      if (!this.isPlayerLone(userId, targetAnchor.lat, targetAnchor.lng)) {
         mission.nextSpawnAtMs = nowMs + 10_000;
         continue;
       }
@@ -2371,10 +2403,10 @@ export class GameWorldCore {
         mission.nextSpawnAtMs = nowMs + 10_000;
         continue;
       }
-      this.spawnBotMission(userId, targetJet, mission, nowMs);
+      this.spawnBotMission(userId, targetAnchor, mission, nowMs);
     }
 
-    // 2. Step all active bots (3-rule AI: intercept, fire in cone, break-off & re-engage)
+    // 2. Step all active bots (orbit base while player is parked; intercept & fight the moment they take off)
     for (const bot of Array.from(this.activeBots.values())) {
       const botJet = this.jets.get(bot.jetId);
       if (!botJet) {
@@ -2390,20 +2422,31 @@ export class GameWorldCore {
       let turnRate = 0;
 
       if (!targetJet) {
-        // Target landed safely — orbit wide and depart after BOT_PARKED_DEPART_MS
-        if (bot.targetLostSinceMs === null) {
-          bot.targetLostSinceMs = nowMs;
-        } else if (nowMs - bot.targetLostSinceMs >= BOT_PARKED_DEPART_MS) {
-          const mission = this.playerBotMissions.get(bot.targetUserId);
+        // Player is parked at base: fly in and revolve around their base until they take off
+        const baseAnchor = this.findAnyAnchorForUser(bot.targetUserId);
+        if (!baseAnchor) {
           this.despawnSingleBot(bot.jetId);
-          if (mission && mission.activeBotIds.size === 0) {
-            mission.nextSpawnAtMs = nowMs + this.nextRandomBotDelayMs();
-          }
           continue;
         }
-        const orbitTurn = BOT_TURN_RATE_DEG_PER_SEC * 0.45 * bot.breakOffTurnDir;
-        botJet.headingDeg = wrapHeadingDeg(botJet.headingDeg + orbitTurn * dtSec);
-        turnRate = orbitTurn;
+        bot.targetLostSinceMs = null;
+        const distToBase = approxDistanceKm(botJet.lat, botJet.lng, baseAnchor.lat, baseAnchor.lng);
+        const bearingToBase = bearingDegBetween(botJet.lat, botJet.lng, baseAnchor.lat, baseAnchor.lng);
+        let desiredBearing: number;
+        if (distToBase > BOT_BASE_ORBIT_RADIUS_KM + 2.0) {
+          desiredBearing = bearingToBase;
+        } else {
+          // Smooth clockwise/CCW tangent orbit at BOT_BASE_ORBIT_RADIUS_KM around the base
+          const radialError = Math.max(-1, Math.min(1, (distToBase - BOT_BASE_ORBIT_RADIUS_KM) / 3.0));
+          const tangentOffset = (90 - radialError * 35) * bot.breakOffTurnDir;
+          desiredBearing = wrapHeadingDeg(bearingToBase + tangentOffset);
+        }
+        const delta = shortestAngleDeltaDeg(botJet.headingDeg, desiredBearing);
+        const maxStep = BOT_TURN_RATE_DEG_PER_SEC * dtSec;
+        if (Math.abs(delta) > 0.5) {
+          const clamped = Math.max(-maxStep, Math.min(maxStep, delta));
+          botJet.headingDeg = wrapHeadingDeg(botJet.headingDeg + clamped);
+          turnRate = clamped / dtSec;
+        }
       } else {
         const targetPos = estimateJetPos(targetJet, nowMs);
         const distKm = approxDistanceKm(botJet.lat, botJet.lng, targetPos.lat, targetPos.lng);
