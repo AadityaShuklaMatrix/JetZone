@@ -24,13 +24,14 @@ import {
   isValidAircraftSkin,
 } from '../src/aircraftCatalog';
 import {
-  DEFAULT_GAME_CONFIG,
+  DEFAULT_SERVER_GAME_CONFIG,
   getDerivedServerLimits,
-  resolveGameConfig,
+  resolveServerGameConfig,
+  toClientGameConfig,
   type DerivedServerLimits,
-  type GameConfig,
-  type PartialGameConfig,
-} from '../src/gameConfig';
+  type PartialServerGameConfig,
+  type ServerGameConfig,
+} from './serverGameConfig';
 
 export interface ApproxGeoHint {
   lat: number;
@@ -108,28 +109,28 @@ const TERRITORY_GRID_CELL_DEG = 0.1; // ~11.1 km latitude cell for O(1) spatial 
 const ACTIVITY_BUCKET_DEG = 0.5; // ~55 km coarse activity cell for O(1) active-zone guest spawns
 const MAX_HOT_BUCKETS = 16; // Bounded top-K active buckets so 100k players stay O(1)
 
-// Backward-compatible exported defaults (live runtime values come from this.config / src/gameConfig.ts)
-export const DISCONNECT_GRACE_MS = DEFAULT_GAME_CONFIG.fleet.disconnectGraceMs;
-export const GUEST_IDLE_TTL_MS = DEFAULT_GAME_CONFIG.fleet.guestIdleTtlMs;
-export const TERRITORY_MIN_SEPARATION_KM = DEFAULT_GAME_CONFIG.map.territoryMinSeparationKm;
-export const BOT_MAX_ACTIVE = DEFAULT_GAME_CONFIG.bots.maxActiveBots;
-export const BOT_FIRST_SPAWN_DELAY_MS = DEFAULT_GAME_CONFIG.bots.firstSpawnDelayMs;
-export const BOT_RESPAWN_MIN_DELAY_MS = DEFAULT_GAME_CONFIG.bots.respawnMinDelayMs;
-export const BOT_RESPAWN_MAX_DELAY_MS = DEFAULT_GAME_CONFIG.bots.respawnMaxDelayMs;
-export const BOT_SPAWN_MIN_DIST_KM = DEFAULT_GAME_CONFIG.bots.spawnMinDistKm;
-export const BOT_SPAWN_MAX_DIST_KM = DEFAULT_GAME_CONFIG.bots.spawnMaxDistKm;
-export const BOT_BASE_ORBIT_RADIUS_KM = DEFAULT_GAME_CONFIG.bots.baseOrbitRadiusKm;
-export const BOT_DESPAWN_DIST_KM = DEFAULT_GAME_CONFIG.bots.despawnDistKm;
-export const BOT_BANDIT_HP = DEFAULT_GAME_CONFIG.bots.banditHp;
-export const BOT_BANDIT_SPEED_KMH = DEFAULT_GAME_CONFIG.bots.banditSpeedKmh;
-export const BOT_TURN_RATE_DEG_PER_SEC = DEFAULT_GAME_CONFIG.bots.turnRateDegPerSec;
-export const BOT_FIRE_RANGE_KM = DEFAULT_GAME_CONFIG.bots.fireRangeKm;
-export const BOT_FIRE_CONE_DEG = DEFAULT_GAME_CONFIG.bots.fireConeDeg;
-export const BOT_FIRE_INTERVAL_MS = DEFAULT_GAME_CONFIG.bots.fireIntervalMs;
-export const BOT_BREAKOFF_DIST_KM = DEFAULT_GAME_CONFIG.bots.breakoffDistKm;
-export const BOT_BREAKOFF_DURATION_MS = DEFAULT_GAME_CONFIG.bots.breakoffDurationMs;
-export const BOT_PARKED_DEPART_MS = DEFAULT_GAME_CONFIG.bots.parkedDepartMs;
-export const BOT_BROADCAST_MS = DEFAULT_GAME_CONFIG.bots.broadcastMs;
+// Backward-compatible exported defaults (live runtime values come from this.config / server/serverGameConfig.ts)
+export const DISCONNECT_GRACE_MS = DEFAULT_SERVER_GAME_CONFIG.fleet.disconnectGraceMs;
+export const GUEST_IDLE_TTL_MS = DEFAULT_SERVER_GAME_CONFIG.fleet.guestIdleTtlMs;
+export const TERRITORY_MIN_SEPARATION_KM = DEFAULT_SERVER_GAME_CONFIG.map.territoryMinSeparationKm;
+export const BOT_MAX_ACTIVE = DEFAULT_SERVER_GAME_CONFIG.bots.maxActiveBots;
+export const BOT_FIRST_SPAWN_DELAY_MS = DEFAULT_SERVER_GAME_CONFIG.bots.firstSpawnDelayMs;
+export const BOT_RESPAWN_MIN_DELAY_MS = DEFAULT_SERVER_GAME_CONFIG.bots.respawnMinDelayMs;
+export const BOT_RESPAWN_MAX_DELAY_MS = DEFAULT_SERVER_GAME_CONFIG.bots.respawnMaxDelayMs;
+export const BOT_SPAWN_MIN_DIST_KM = DEFAULT_SERVER_GAME_CONFIG.bots.spawnMinDistKm;
+export const BOT_SPAWN_MAX_DIST_KM = DEFAULT_SERVER_GAME_CONFIG.bots.spawnMaxDistKm;
+export const BOT_BASE_ORBIT_RADIUS_KM = DEFAULT_SERVER_GAME_CONFIG.bots.baseOrbitRadiusKm;
+export const BOT_DESPAWN_DIST_KM = DEFAULT_SERVER_GAME_CONFIG.bots.despawnDistKm;
+export const BOT_BANDIT_HP = DEFAULT_SERVER_GAME_CONFIG.bots.banditHp;
+export const BOT_BANDIT_SPEED_KMH = DEFAULT_SERVER_GAME_CONFIG.bots.banditSpeedKmh;
+export const BOT_TURN_RATE_DEG_PER_SEC = DEFAULT_SERVER_GAME_CONFIG.bots.turnRateDegPerSec;
+export const BOT_FIRE_RANGE_KM = DEFAULT_SERVER_GAME_CONFIG.bots.fireRangeKm;
+export const BOT_FIRE_CONE_DEG = DEFAULT_SERVER_GAME_CONFIG.bots.fireConeDeg;
+export const BOT_FIRE_INTERVAL_MS = DEFAULT_SERVER_GAME_CONFIG.bots.fireIntervalMs;
+export const BOT_BREAKOFF_DIST_KM = DEFAULT_SERVER_GAME_CONFIG.bots.breakoffDistKm;
+export const BOT_BREAKOFF_DURATION_MS = DEFAULT_SERVER_GAME_CONFIG.bots.breakoffDurationMs;
+export const BOT_PARKED_DEPART_MS = DEFAULT_SERVER_GAME_CONFIG.bots.parkedDepartMs;
+export const BOT_BROADCAST_MS = DEFAULT_SERVER_GAME_CONFIG.bots.broadcastMs;
 
 interface ServerBotState {
   jetId: string;
@@ -427,17 +428,17 @@ export class GameWorldCore {
   private lastGuestPruneMs = 0;
   private lastDisconnectCleanupMs = 0;
 
-  private readonly config: GameConfig;
+  private readonly config: ServerGameConfig;
   private readonly limits: DerivedServerLimits;
 
-  constructor(persistence: WorldPersistence, configOverrides?: PartialGameConfig | GameConfig) {
+  constructor(persistence: WorldPersistence, configOverrides?: PartialServerGameConfig | ServerGameConfig) {
     this.persistence = persistence;
-    this.config = resolveGameConfig(configOverrides);
+    this.config = resolveServerGameConfig(configOverrides);
     this.limits = getDerivedServerLimits(this.config);
     this.hydrate();
   }
 
-  public getConfig(): GameConfig {
+  public getConfig(): ServerGameConfig {
     return this.config;
   }
 
@@ -1233,7 +1234,7 @@ export class GameWorldCore {
       activeSkinId: loadout.skinId,
       serverTimeMs: nowConnect,
       onlineCount: this.connected.size,
-      config: this.config,
+      config: toClientGameConfig(this.config),
       ...(serverInfo ? { serverInfo } : {}),
       ...(suggestedSpawn ? { suggestedSpawn } : {}),
       ownTerritories,

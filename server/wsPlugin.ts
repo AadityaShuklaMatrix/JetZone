@@ -13,7 +13,7 @@ import {
   WorldPersistence,
 } from './gameWorld';
 import type { NetJetState, NetTerritory } from '../src/netProtocol';
-import { parseGameConfigOverrides } from '../src/gameConfig';
+import { parseServerGameConfigOverrides } from './serverGameConfig';
 
 class LocalJsonPersistence implements WorldPersistence {
   private readonly filePath: string;
@@ -155,7 +155,7 @@ export function globeJetWsPlugin(): Plugin {
 
       const dataPath = path.resolve(process.cwd(), 'data', 'local-world.json');
       const persistence = new LocalJsonPersistence(dataPath);
-      const gameConfig = parseGameConfigOverrides(process.env.GAME_CONFIG_OVERRIDES);
+      const gameConfig = parseServerGameConfigOverrides(process.env.GAME_CONFIG_OVERRIDES);
       const world = new GameWorldCore(persistence, gameConfig);
       const wss = new WebSocketServer({
         noServer: true,
@@ -185,16 +185,9 @@ export function globeJetWsPlugin(): Plugin {
       // Resume any pending returning jets or repairs from previous dev run
       syncSimTimer();
 
-      // Mount /api/config, /api/net-info and /api/auth/* routes on Vite's HTTP middleware
+      // Mount /api/net-info and /api/auth/* routes on Vite's HTTP middleware
       server.middlewares.use(async (req, res, next) => {
         const rawUrl = req.url ?? '';
-        if (rawUrl === '/api/config' && (req.method === 'GET' || !req.method)) {
-          res.statusCode = 200;
-          res.setHeader('Content-Type', 'application/json');
-          res.setHeader('Cache-Control', 'no-store');
-          res.end(JSON.stringify(world.getConfig(), null, 2));
-          return;
-        }
         if (rawUrl === '/api/net-info' && (req.method === 'GET' || !req.method)) {
           res.statusCode = 200;
           res.setHeader('Content-Type', 'application/json');

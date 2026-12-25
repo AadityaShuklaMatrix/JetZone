@@ -16,7 +16,7 @@ import {
   WorldPersistence,
 } from '../server/gameWorld';
 import type { NetJetState, NetTerritory, ServerInfo } from '../src/netProtocol';
-import { parseGameConfigOverrides } from '../src/gameConfig';
+import { parseServerGameConfigOverrides } from '../server/serverGameConfig';
 import { D1AccountStore } from './d1AccountStore';
 import { withSecurityHeaders } from './securityHeaders';
 
@@ -24,7 +24,7 @@ export interface Env extends AuthEnv {
   GAME_WORLD: DurableObjectNamespace<GameWorld>;
   ACCOUNTS_DB?: D1Database;
   ASSETS: Fetcher;
-  /** Optional JSON string in Cloudflare Dashboard Variables to override DEFAULT_GAME_CONFIG live */
+  /** Optional private JSON string in Cloudflare Dashboard Secrets/Variables to override DEFAULT_SERVER_GAME_CONFIG live */
   GAME_CONFIG_OVERRIDES?: string;
 }
 
@@ -245,7 +245,7 @@ export class GameWorld extends DurableObject<Env> {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
       const persistence = new SqliteWorldPersistence(ctx.storage.sql, Boolean(env.ACCOUNTS_DB));
-      const gameConfig = parseGameConfigOverrides(env.GAME_CONFIG_OVERRIDES);
+      const gameConfig = parseServerGameConfigOverrides(env.GAME_CONFIG_OVERRIDES);
       this.world = new GameWorldCore(persistence, gameConfig);
 
       // Re-attach any hibernated WebSocket clients seamlessly
@@ -603,16 +603,6 @@ export default {
           }
         }
       };
-
-      if (url.pathname === '/api/config' && request.method === 'GET') {
-        const activeConfig = parseGameConfigOverrides(env.GAME_CONFIG_OVERRIDES);
-        return new Response(JSON.stringify(activeConfig, null, 2), {
-          headers: {
-            'Content-Type': 'application/json',
-            'Cache-Control': 'no-store',
-          },
-        });
-      }
 
       if (url.pathname === '/api/net-info' && request.method === 'GET') {
         const startedMs = Date.now();

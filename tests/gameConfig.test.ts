@@ -3,11 +3,15 @@ import {
   ACTIVE_GAME_CONFIG,
   DEFAULT_GAME_CONFIG,
   applyActiveGameConfig,
-  getDerivedServerLimits,
-  parseGameConfigOverrides,
   resetActiveGameConfig,
-  resolveGameConfig,
 } from '../src/gameConfig';
+import {
+  DEFAULT_SERVER_GAME_CONFIG,
+  getDerivedServerLimits,
+  parseServerGameConfigOverrides,
+  resolveServerGameConfig,
+  toClientGameConfig,
+} from '../server/serverGameConfig';
 import { createParkedJet, setJetThrottleSpeed, stepJet, takeOffJet } from '../src/flightModel';
 import { createGunState, stepGun } from '../src/weapons';
 import {
@@ -63,9 +67,9 @@ afterEach(() => {
   resetActiveGameConfig();
 });
 
-describe('Centralized GameConfig & Cloudflare GAME_CONFIG_OVERRIDES', () => {
+describe('Centralized GameConfig, Privacy Split & Cloudflare GAME_CONFIG_OVERRIDES', () => {
   it('merges partial JSON overrides cleanly while keeping all unspecified defaults', () => {
-    const cfg = parseGameConfigOverrides(
+    const cfg = parseServerGameConfigOverrides(
       JSON.stringify({
         flight: { maxCruiseSpeedKmh: 15000, boostBonusKmh: 6000 },
         bots: { firstSpawnDelayMs: 2500, banditHp: 120 },
@@ -73,17 +77,17 @@ describe('Centralized GameConfig & Cloudflare GAME_CONFIG_OVERRIDES', () => {
     );
     expect(cfg.flight.maxCruiseSpeedKmh).toBe(15000);
     expect(cfg.flight.boostBonusKmh).toBe(6000);
-    expect(cfg.flight.minCruiseSpeedKmh).toBe(DEFAULT_GAME_CONFIG.flight.minCruiseSpeedKmh);
+    expect(cfg.flight.minCruiseSpeedKmh).toBe(DEFAULT_SERVER_GAME_CONFIG.flight.minCruiseSpeedKmh);
     expect(cfg.bots.firstSpawnDelayMs).toBe(2500);
     expect(cfg.bots.banditHp).toBe(120);
-    expect(cfg.weapons.bulletDamage).toBe(DEFAULT_GAME_CONFIG.weapons.bulletDamage);
+    expect(cfg.weapons.bulletDamage).toBe(DEFAULT_SERVER_GAME_CONFIG.weapons.bulletDamage);
   });
 
   it('safely ignores malformed JSON and rejects out-of-range/adversarial values', () => {
-    const fromBadJson = parseGameConfigOverrides('{ not valid json !!!');
-    expect(fromBadJson).toEqual(DEFAULT_GAME_CONFIG);
+    const fromBadJson = parseServerGameConfigOverrides('{ not valid json !!!');
+    expect(fromBadJson).toEqual(DEFAULT_SERVER_GAME_CONFIG);
 
-    const fromAdversarial = resolveGameConfig({
+    const fromAdversarial = resolveServerGameConfig({
       flight: {
         minCruiseSpeedKmh: -500,
         maxCruiseSpeedKmh: Number.POSITIVE_INFINITY,
@@ -98,17 +102,17 @@ describe('Centralized GameConfig & Cloudflare GAME_CONFIG_OVERRIDES', () => {
         banditHp: 0,
       },
     });
-    expect(fromAdversarial.flight.minCruiseSpeedKmh).toBe(DEFAULT_GAME_CONFIG.flight.minCruiseSpeedKmh);
-    expect(fromAdversarial.flight.maxCruiseSpeedKmh).toBe(DEFAULT_GAME_CONFIG.flight.maxCruiseSpeedKmh);
-    expect(fromAdversarial.flight.boostDurationSec).toBe(DEFAULT_GAME_CONFIG.flight.boostDurationSec);
-    expect(fromAdversarial.weapons.bulletDamage).toBe(DEFAULT_GAME_CONFIG.weapons.bulletDamage);
-    expect(fromAdversarial.weapons.bulletMaxAmmo).toBe(DEFAULT_GAME_CONFIG.weapons.bulletMaxAmmo);
-    expect(fromAdversarial.bots.firstSpawnDelayMs).toBe(DEFAULT_GAME_CONFIG.bots.firstSpawnDelayMs);
-    expect(fromAdversarial.bots.banditHp).toBe(DEFAULT_GAME_CONFIG.bots.banditHp);
+    expect(fromAdversarial.flight.minCruiseSpeedKmh).toBe(DEFAULT_SERVER_GAME_CONFIG.flight.minCruiseSpeedKmh);
+    expect(fromAdversarial.flight.maxCruiseSpeedKmh).toBe(DEFAULT_SERVER_GAME_CONFIG.flight.maxCruiseSpeedKmh);
+    expect(fromAdversarial.flight.boostDurationSec).toBe(DEFAULT_SERVER_GAME_CONFIG.flight.boostDurationSec);
+    expect(fromAdversarial.weapons.bulletDamage).toBe(DEFAULT_SERVER_GAME_CONFIG.weapons.bulletDamage);
+    expect(fromAdversarial.weapons.bulletMaxAmmo).toBe(DEFAULT_SERVER_GAME_CONFIG.weapons.bulletMaxAmmo);
+    expect(fromAdversarial.bots.firstSpawnDelayMs).toBe(DEFAULT_SERVER_GAME_CONFIG.bots.firstSpawnDelayMs);
+    expect(fromAdversarial.bots.banditHp).toBe(DEFAULT_SERVER_GAME_CONFIG.bots.banditHp);
   });
 
   it('enforces cross-field invariants (max >= min)', () => {
-    const cfg = resolveGameConfig({
+    const cfg = resolveServerGameConfig({
       flight: { minCruiseSpeedKmh: 5000, maxCruiseSpeedKmh: 2000 },
       bots: {
         respawnMinDelayMs: 60_000,
@@ -123,7 +127,7 @@ describe('Centralized GameConfig & Cloudflare GAME_CONFIG_OVERRIDES', () => {
   });
 
   it('auto-scales server anti-cheat speed ceilings from overridden flight config', () => {
-    const cfg = resolveGameConfig({
+    const cfg = resolveServerGameConfig({
       flight: { maxCruiseSpeedKmh: 15000, boostBonusKmh: 5000 },
       weapons: { bulletMuzzleVelocityBonusKmh: 3000 },
     });
@@ -132,10 +136,43 @@ describe('Centralized GameConfig & Cloudflare GAME_CONFIG_OVERRIDES', () => {
     expect(limits.bulletMaxSpeedKmh).toBe(23400);
   });
 
-  it('GameWorldCore broadcasts active config on WELCOME and enforces overridden bot delay & HP', () => {
+  it('strictly keeps server-only secrets out of client DEFAULT_GAME_CONFIG and toClientGameConfig()', () => {
+    const clientDefaults = DEFAULT_GAME_CONFIG as unknown as Record<string, Record<string, unknown>>;
+    expect(clientDefaults.bots).toBeUndefined();
+    expect(clientDefaults.server).toBeUndefined();
+    expect(clientDefaults.weapons.bulletDamage).toBeUndefined();
+    expect(clientDefaults.weapons.bulletMinFireIntervalMs).toBeUndefined();
+    expect(clientDefaults.weapons.jetHitboxLengthKm).toBeUndefined();
+    expect(clientDefaults.weapons.jetHitboxWidthKm).toBeUndefined();
+    expect(clientDefaults.fleet.disconnectGraceMs).toBeUndefined();
+    expect(clientDefaults.fleet.guestIdleTtlMs).toBeUndefined();
+    expect(clientDefaults.map.territoryMinSeparationKm).toBeUndefined();
+
+    const sanitized = toClientGameConfig(
+      resolveServerGameConfig({
+        flight: { maxCruiseSpeedKmh: 13000 },
+        weapons: { bulletDamage: 25, jetHitboxLengthKm: 2.0 },
+        bots: { firstSpawnDelayMs: 1234, banditHp: 250 },
+        server: { wsRateBurst: 99 },
+      })
+    ) as unknown as Record<string, Record<string, unknown>>;
+
+    expect(sanitized.flight.maxCruiseSpeedKmh).toBe(13000);
+    expect(sanitized.bots).toBeUndefined();
+    expect(sanitized.server).toBeUndefined();
+    expect(sanitized.weapons.bulletDamage).toBeUndefined();
+    expect(sanitized.weapons.bulletMinFireIntervalMs).toBeUndefined();
+    expect(sanitized.weapons.jetHitboxLengthKm).toBeUndefined();
+    expect(sanitized.weapons.jetHitboxWidthKm).toBeUndefined();
+    expect(sanitized.fleet.disconnectGraceMs).toBeUndefined();
+    expect(sanitized.map.territoryMinSeparationKm).toBeUndefined();
+  });
+
+  it('GameWorldCore sends only client-safe config on WELCOME while enforcing private bot delay & HP server-side', () => {
     const world = new GameWorldCore(createMemoryPersistence(), {
       flight: { maxCruiseSpeedKmh: 14000, boostBonusKmh: 6000 },
       bots: { firstSpawnDelayMs: 1500, banditHp: 95, banditSpeedKmh: 3100 },
+      weapons: { bulletDamage: 12 },
     });
 
     const acc = world.createAccount({
@@ -152,11 +189,16 @@ describe('Centralized GameConfig & Cloudflare GAME_CONFIG_OVERRIDES', () => {
     if (welcome?.type === 'WELCOME') {
       expect(welcome.config?.flight.maxCruiseSpeedKmh).toBe(14000);
       expect(welcome.config?.flight.boostBonusKmh).toBe(6000);
-      expect(welcome.config?.bots.firstSpawnDelayMs).toBe(1500);
-      expect(welcome.config?.bots.banditHp).toBe(95);
+      // Verify private server/bot/combat fields are NEVER leaked in WELCOME
+      const rawCfg = welcome.config as unknown as Record<string, Record<string, unknown>>;
+      expect(rawCfg.bots).toBeUndefined();
+      expect(rawCfg.server).toBeUndefined();
+      expect(rawCfg.weapons.bulletDamage).toBeUndefined();
+      expect(rawCfg.weapons.jetHitboxLengthKm).toBeUndefined();
+      expect(rawCfg.fleet.disconnectGraceMs).toBeUndefined();
     }
 
-    // Join on dry land so bot mission schedules with custom 1500ms delay
+    // Join on dry land so bot mission schedules with private 1500ms delay
     const baseLat = 17.97;
     const baseLng = 79.59;
     const hex = snapToWorldHex(baseLat, baseLng);
@@ -248,8 +290,8 @@ describe('Centralized GameConfig & Cloudflare GAME_CONFIG_OVERRIDES', () => {
   it('registers bullet hits anywhere across the oriented middle 75% of the aircraft and rejects outer tips', () => {
     const jetLat = 18.0;
     const jetLng = 79.5;
-    const halfLen = DEFAULT_GAME_CONFIG.weapons.jetHitboxLengthKm * 0.5; // 0.63 km
-    const halfWid = DEFAULT_GAME_CONFIG.weapons.jetHitboxWidthKm * 0.5;  // 0.60 km
+    const halfLen = DEFAULT_SERVER_GAME_CONFIG.weapons.jetHitboxLengthKm * 0.5; // 0.63 km
+    const halfWid = DEFAULT_SERVER_GAME_CONFIG.weapons.jetHitboxWidthKm * 0.5; // 0.60 km
     const cosLat = Math.cos((jetLat * Math.PI) / 180);
     const kmToLat = (km: number) => km / 111.32;
     const kmToLng = (km: number) => km / (111.32 * cosLat);
