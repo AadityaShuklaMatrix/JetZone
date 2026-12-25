@@ -4,24 +4,19 @@ This guide explains **where** every core feature and tuning value lives, **how**
 
 ---
 
-## 1. Master Configuration & Live Cloudflare Overrides (`src/gameConfig.ts` + `server/serverGameConfig.ts` — `master@6beefbd`, hardened `master@911dba9`)
+## 1. Master Configuration & Zero-Disconnect Live Hot-Reload (`src/gameConfig.ts` + `server/serverGameConfig.ts` + D1 `game_config_versions` — `master@33ffb1a`)
 
 **Every tunable gameplay value across the entire codebase lives in two strictly separated files:**
 - **`src/gameConfig.ts` (Client-safe):** Only the flight, basic weapon feel, fleet cap, and map zoom values the browser needs for 60 FPS flight and HUD rendering.
-- **`server/serverGameConfig.ts` (Private Server-only):** Bot AI/timers, bullet damage, oriented 75% hitboxes, anti-cheat ceilings, WS rate limits, and disconnect/guest cleanup windows. **Never** imported by `src/`, **never** bundled into browser JS, and **never** sent in `WELCOME` (stripped via `toClientGameConfig()`).
+- **`server/serverGameConfig.ts` (Private Server-only):** Bot AI/timers, bullet damage, oriented 75% hitboxes, anti-cheat ceilings, WS rate limits, and disconnect/guest cleanup windows. **Never** imported by `src/`, **never** bundled into browser JS, and **never** sent in `WELCOME` or `CONFIG_UPDATE` (stripped via `toClientGameConfig()`).
 
-### Live Editing in Cloudflare Without Redeploying
-1. Open **Cloudflare Dashboard → Workers & Pages → `jetzone` → Settings → Variables and Secrets**.
-2. Add or edit **`GAME_CONFIG_OVERRIDES`** as a **Secret** (recommended so it stays encrypted and hidden) or a Plaintext Variable (`wrangler.jsonc` includes `"keep_vars": true` so deploys never overwrite Dashboard edits) with any partial JSON object, for example:
-   ```json
-   {
-     "flight": { "maxCruiseSpeedKmh": 10000, "boostBonusKmh": 5000 },
-     "weapons": { "bulletDamage": 8, "bulletMaxRangeKm": 16 },
-     "bots": { "firstSpawnDelayMs": 5000, "banditHp": 80 }
-   }
-   ```
-3. Click **Save and Deploy** (~2 seconds, no Git push or build needed). Mid-game players auto-reconnect in ~1s and immediately receive the updated client-safe `WELCOME.config`.
-4. **How it stays private & fast at 100,000 players:** There is **no public `/api/config` endpoint**. `worker/index.ts` parses `GAME_CONFIG_OVERRIDES` **once** on boot via `parseServerGameConfigOverrides()` (0 D1 queries, 0 hot-loop cost). `getDerivedServerLimits()` automatically scales server anti-cheat speed ceilings (`maxJetSpeedKmh`, `bulletMaxSpeedKmh`), and `GameWorldCore` sends only `toClientGameConfig(this.config)` in `WELCOME`.
+### Live Editing Without Redeploying (Zero Player Disconnect)
+1. **One-time Cloudflare setup:**
+   - Apply D1 migration: `npx wrangler d1 migrations apply jetzone-accounts --remote` (creates `game_config_versions` from `migrations/0003_game_config.sql`).
+   - Add one Cloudflare **Secret** named **`ADMIN_TOKEN`** (long random passphrase) in **Workers & Pages → `jetzone` → Settings → Variables and Secrets → Add → Secret**. *(If `ADMIN_TOKEN` is unset, `/api/admin/*` fails closed with `503`.)*
+2. **Edit live anytime:** Open **`https://jetzone.fun/admin/config`** (or `http://127.0.0.1:5173/admin/config` in local dev, default dev token `dev-admin`), unlock with your `ADMIN_TOKEN`, adjust any number, and click **APPLY LIVE (0ms DISCONNECT)**.
+3. **Version history & 1-click rollback:** Every save appends an immutable row to `game_config_versions` in D1 (`worker/d1ConfigStore.ts` / `data/local-config.json` in dev). You can roll back to any previous version or reset to defaults in 1 click.
+4. **How it stays private & fast at 100,000 players:** `GameWorld` reads D1 **once** on cold start inside `blockConcurrencyWhile` (0 DB reads during the 33ms tick loop). Clicking **Apply Live** writes to D1, calls `POST /internal/config-reload` on `GameWorld`, updates `this.config` & auto-derived `this.limits` in-place (zero DO restart, zero WebSocket drops), and broadcasts `CONFIG_UPDATE` (client-safe fields only) to all connected pilots.
 
 ---
 
