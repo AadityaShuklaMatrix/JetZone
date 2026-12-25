@@ -16,6 +16,7 @@ import {
   WorldPersistence,
 } from '../server/gameWorld';
 import type { NetJetState, NetTerritory, ServerInfo } from '../src/netProtocol';
+import { parseGameConfigOverrides } from '../src/gameConfig';
 import { D1AccountStore } from './d1AccountStore';
 import { withSecurityHeaders } from './securityHeaders';
 
@@ -23,9 +24,10 @@ export interface Env extends AuthEnv {
   GAME_WORLD: DurableObjectNamespace<GameWorld>;
   ACCOUNTS_DB?: D1Database;
   ASSETS: Fetcher;
+  /** Optional JSON string in Cloudflare Dashboard Variables to override DEFAULT_GAME_CONFIG live */
+  GAME_CONFIG_OVERRIDES?: string;
 }
 
-const SIM_TICK_MS = 33;
 const OFFLINE_ALARM_MS = 1000;
 const DO_WORLD_NAME = 'world-apac-se-v1';
 const DO_LOCATION_HINT: DurableObjectLocationHint = 'apac-se';
@@ -243,7 +245,8 @@ export class GameWorld extends DurableObject<Env> {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
       const persistence = new SqliteWorldPersistence(ctx.storage.sql, Boolean(env.ACCOUNTS_DB));
-      this.world = new GameWorldCore(persistence);
+      const gameConfig = parseGameConfigOverrides(env.GAME_CONFIG_OVERRIDES);
+      this.world = new GameWorldCore(persistence, gameConfig);
 
       // Re-attach any hibernated WebSocket clients seamlessly
       for (const ws of ctx.getWebSockets()) {
@@ -337,7 +340,7 @@ export class GameWorld extends DurableObject<Env> {
           if (!stillActive || !this.world.hasConnectedClients()) {
             void this.syncSimulationLoop();
           }
-        }, SIM_TICK_MS);
+        }, this.world.getConfig().server.simTickMs);
       }
       if (this.alarmScheduled !== false) {
         await this.ctx.storage.deleteAlarm();
@@ -600,6 +603,16 @@ export default {
           }
         }
       };
+
+      if (url.pathname === '/api/config' && request.method === 'GET') {
+        const activeConfig = parseGameConfigOverrides(env.GAME_CONFIG_OVERRIDES);
+        return new Response(JSON.stringify(activeConfig, null, 2), {
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store',
+          },
+        });
+      }
 
       if (url.pathname === '/api/net-info' && request.method === 'GET') {
         const startedMs = Date.now();

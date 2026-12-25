@@ -12,10 +12,12 @@ import {
 } from './mapController';
 import { registerTileCacheWorker } from './tileCache';
 import {
+  ACTIVE_GAME_CONFIG,
+  applyActiveGameConfig,
+} from './gameConfig';
+import {
   AFTERBURNER_IGNITION_DURATION_SEC,
   appendTrailPoint,
-  BOOST_BONUS_KMH,
-  BOOST_DURATION_SEC,
   cancelJetLanding,
   createParkedJet,
   CRUISE_SPEED_KMH,
@@ -621,20 +623,23 @@ function hydrateLocalJetFromNet(net: NetJetState): LocalJet {
   if (net.flying) {
     setJetThrottleSpeed(
       jet,
-      net.boostPhase === 'boosting' ? net.speedKmh - BOOST_BONUS_KMH : net.speedKmh
+      net.boostPhase === 'boosting'
+        ? net.speedKmh - ACTIVE_GAME_CONFIG.flight.boostBonusKmh
+        : net.speedKmh
     );
   } else {
-    jet.throttleSpeedKmh = CRUISE_SPEED_KMH;
+    jet.throttleSpeedKmh = ACTIVE_GAME_CONFIG.flight.minCruiseSpeedKmh;
   }
-  jet.hp = net.hp ?? 100;
-  jet.maxHp = net.maxHp ?? 100;
+  jet.hp = net.hp ?? ACTIVE_GAME_CONFIG.fleet.defaultMaxHp;
+  jet.maxHp = net.maxHp ?? ACTIVE_GAME_CONFIG.fleet.defaultMaxHp;
   jet.pitStopTimerSec = null;
   jet.boostPhase = net.boostPhase ?? 'ready';
   jet.boostTimerSec = net.boostTimerSec ?? 0;
+  const boostDur = ACTIVE_GAME_CONFIG.flight.boostDurationSec;
   jet.boostFuelSec =
     jet.boostPhase === 'cooldown'
       ? 0
-      : Math.min(BOOST_DURATION_SEC, Math.max(0, net.boostTimerSec || BOOST_DURATION_SEC));
+      : Math.min(boostDur, Math.max(0, net.boostTimerSec || boostDur));
   jet.waypoint = net.waypoint ? { ...net.waypoint } : null;
   if (net.waypoint && net.waypoint.phase === 'landing') {
     jet.landingTargetTerritoryId = net.parentTerritoryId;
@@ -663,6 +668,10 @@ function hydrateLocalJetFromNet(net: NetJetState): LocalJet {
 
 const mp = new MultiplayerClient({
   onWelcome: (msg) => {
+    if (msg.config) {
+      applyActiveGameConfig(msg.config);
+      hud.syncGameConfig();
+    }
     sessionReplacedOverlay.classList.add('hidden');
     serverOnlineCount = msg.onlineCount;
     hud.setPilotCallsign(msg.callsign);
@@ -1397,7 +1406,7 @@ async function establishHomeBase(
 
 function handleAddWingman(): void {
   const home = ownedTerritories.values().next().value as NetTerritory | undefined;
-  if (!home || ownedJets.length >= 6) return;
+  if (!home || ownedJets.length >= ACTIVE_GAME_CONFIG.fleet.maxOwnedJets) return;
   const idx = ownedJets.length;
   const offset = advanceCoords(home.centerLat, home.centerLng, idx * 95 + 35, 800);
   const wingman = createOwnedJetAt(offset.lat, offset.lng, home.id, 0);

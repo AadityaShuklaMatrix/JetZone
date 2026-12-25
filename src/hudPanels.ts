@@ -1,11 +1,8 @@
 import {
-  BOOST_BONUS_KMH,
-  BOOST_DURATION_SEC,
   JetState,
-  MAX_CRUISE_SPEED_KMH,
-  MIN_CRUISE_SPEED_KMH,
   wrapHeadingDeg,
 } from './flightModel';
+import { ACTIVE_GAME_CONFIG } from './gameConfig';
 import type { GunState } from './weapons';
 import {
   isBotOwnerId,
@@ -750,6 +747,11 @@ export class HudPanelsController {
     }
   }
 
+  syncGameConfig(): void {
+    this.throttleSlider.min = String(ACTIVE_GAME_CONFIG.flight.minCruiseSpeedKmh);
+    this.throttleSlider.max = String(ACTIVE_GAME_CONFIG.flight.maxCruiseSpeedKmh);
+  }
+
   updateFlightControls(main: HudJetView | null, ownedJetsCount: number): void {
     this.currentMainJetId = main?.id ?? null;
     if (!main) {
@@ -760,10 +762,13 @@ export class HudPanelsController {
       this.btnDeleteJet.classList.add('hidden');
       return;
     }
+    const maxJets = ACTIVE_GAME_CONFIG.fleet.maxOwnedJets;
     this.btnAddWingman.classList.remove('hidden');
-    this.btnAddWingman.disabled = ownedJetsCount >= 6;
+    this.btnAddWingman.disabled = ownedJetsCount >= maxJets;
     this.btnAddWingman.textContent =
-      ownedJetsCount >= 6 ? 'Fleet Full (6)' : `＋ Add Wingman (${ownedJetsCount}/6)`;
+      ownedJetsCount >= maxJets
+        ? `Fleet Full (${maxJets})`
+        : `＋ Add Wingman (${ownedJetsCount}/${maxJets})`;
 
     if (main.jet.flying) {
       this.btnTakeoff.classList.add('hidden');
@@ -789,7 +794,10 @@ export class HudPanelsController {
     const targetRounded = Math.round(main.jet.throttleSpeedKmh / 100) * 100;
     if (document.activeElement !== this.throttleSlider) {
       const nextVal = String(
-        Math.max(MIN_CRUISE_SPEED_KMH, Math.min(MAX_CRUISE_SPEED_KMH, targetRounded))
+        Math.max(
+          ACTIVE_GAME_CONFIG.flight.minCruiseSpeedKmh,
+          Math.min(ACTIVE_GAME_CONFIG.flight.maxCruiseSpeedKmh, targetRounded)
+        )
       );
       if (this.throttleSlider.value !== nextVal) {
         this.throttleSlider.value = nextVal;
@@ -940,7 +948,7 @@ export class HudPanelsController {
       this.setText(this.boostTitle, 'BOOSTING');
       this.setText(
         this.boostSub,
-        `${main.jet.boostFuelSec.toFixed(1)}s • +${Math.round(BOOST_BONUS_KMH / 1000)}K`
+        `${main.jet.boostFuelSec.toFixed(1)}s • +${Math.round(ACTIVE_GAME_CONFIG.flight.boostBonusKmh / 1000)}K`
       );
       this.setClass(this.btnBoost, 'dock-hex-btn dock-boost boosting');
       if (this.btnBoost.disabled) this.btnBoost.disabled = false;
@@ -951,11 +959,14 @@ export class HudPanelsController {
       if (!this.btnBoost.disabled) this.btnBoost.disabled = true;
     } else {
       const fuelSec = main.jet.boostFuelSec;
+      const boostDur = ACTIVE_GAME_CONFIG.flight.boostDurationSec;
       this.setText(this.boostTitle, 'BOOST (SPACE)');
-      const boostTag = `+${Math.round(BOOST_BONUS_KMH / 1000)}K`;
+      const boostTag = `+${Math.round(ACTIVE_GAME_CONFIG.flight.boostBonusKmh / 1000)}K`;
       this.setText(
         this.boostSub,
-        fuelSec < BOOST_DURATION_SEC - 0.1 ? `${fuelSec.toFixed(1)}s • ${boostTag}` : `15.0s • ${boostTag}`
+        fuelSec < boostDur - 0.1
+          ? `${fuelSec.toFixed(1)}s • ${boostTag}`
+          : `${boostDur.toFixed(1)}s • ${boostTag}`
       );
       this.setClass(this.btnBoost, 'dock-hex-btn dock-boost ready');
       if (this.btnBoost.disabled) this.btnBoost.disabled = false;
@@ -968,7 +979,8 @@ export class HudPanelsController {
       this.setText(this.eventTitle, 'BASE REDEPLOY');
       this.setText(this.eventSub, 'Carving new home zone');
       this.setText(this.eventTimer, `00:${String(Math.ceil(respawnCountdownSec)).padStart(2, '0')}`);
-      const pct = Math.max(0, Math.min(100, (respawnCountdownSec / 15) * 100));
+      const respawnDelay = Math.max(1, ACTIVE_GAME_CONFIG.fleet.wipeoutRespawnDelaySec);
+      const pct = Math.max(0, Math.min(100, (respawnCountdownSec / respawnDelay) * 100));
       this.setWidth(this.eventProgressFill, `${pct.toFixed(1)}%`);
       return;
     }
@@ -983,9 +995,13 @@ export class HudPanelsController {
     if (jet.flying && jet.boostPhase === 'cooldown') {
       this.setClass(this.eventCard, 'event-card danger');
       this.setText(this.eventTitle, 'ENGINE COOLDOWN');
-      this.setText(this.eventSub, 'Speed capped at 600 km/h');
+      this.setText(
+        this.eventSub,
+        `Speed capped at ${Math.round(ACTIVE_GAME_CONFIG.flight.cooldownSpeedKmh).toLocaleString('en-US')} km/h`
+      );
       this.setText(this.eventTimer, `${jet.boostTimerSec.toFixed(1)}s`);
-      const pct = Math.max(0, Math.min(100, (jet.boostTimerSec / 5) * 100));
+      const cooldownDur = Math.max(0.1, ACTIVE_GAME_CONFIG.flight.boostCooldownSec);
+      const pct = Math.max(0, Math.min(100, (jet.boostTimerSec / cooldownDur) * 100));
       this.setWidth(this.eventProgressFill, `${pct.toFixed(1)}%`);
       return;
     }
@@ -995,10 +1011,11 @@ export class HudPanelsController {
       this.setText(this.eventTitle, 'AFTERBURNER ACTIVE');
       this.setText(
         this.eventSub,
-        `+${BOOST_BONUS_KMH.toLocaleString('en-US')} km/h (${Math.round(jet.speedKmh).toLocaleString()} km/h)`
+        `+${ACTIVE_GAME_CONFIG.flight.boostBonusKmh.toLocaleString('en-US')} km/h (${Math.round(jet.speedKmh).toLocaleString()} km/h)`
       );
       this.setText(this.eventTimer, `${jet.boostFuelSec.toFixed(1)}s`);
-      const pct = Math.max(0, Math.min(100, (jet.boostFuelSec / BOOST_DURATION_SEC) * 100));
+      const boostDur = Math.max(0.1, ACTIVE_GAME_CONFIG.flight.boostDurationSec);
+      const pct = Math.max(0, Math.min(100, (jet.boostFuelSec / boostDur) * 100));
       this.setWidth(this.eventProgressFill, `${pct.toFixed(1)}%`);
       return;
     }

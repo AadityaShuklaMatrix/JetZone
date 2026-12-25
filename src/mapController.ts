@@ -1,6 +1,7 @@
 import maplibregl, { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { NetTerritory } from './netProtocol';
+import { ACTIVE_GAME_CONFIG, DEFAULT_GAME_CONFIG } from './gameConfig';
 import {
   MAP_TILE_CACHE_SIZE,
   MAP_TILE_CACHE_ZOOM_LEVELS,
@@ -26,9 +27,9 @@ export const ESRI_WORLD_IMAGERY_LAYER_ID = 'esri-world-imagery-layer';
 export const ESRI_WORLD_IMAGERY_ATTRIBUTION =
   '&copy; Esri, Maxar, Earthstar Geographics';
 export const MAP_THEME_STORAGE_KEY = 'jetzone.mapTheme';
-export const DEFAULT_FLIGHT_SCALE_KM = 3;
-export const HOME_TERRITORY_FILL_OPACITY = 0.11;
-export const REMOTE_TERRITORY_FILL_OPACITY = 0.1;
+export const DEFAULT_FLIGHT_SCALE_KM = DEFAULT_GAME_CONFIG.map.defaultFlightScaleKm;
+export const HOME_TERRITORY_FILL_OPACITY = DEFAULT_GAME_CONFIG.map.homeTerritoryFillOpacity;
+export const REMOTE_TERRITORY_FILL_OPACITY = DEFAULT_GAME_CONFIG.map.remoteTerritoryFillOpacity;
 
 /**
  * Computes the latitude-adjusted MapLibre zoom where a 120px metric ScaleControl
@@ -53,10 +54,10 @@ export function computeZoomForScaleKm(
  * To enable later: flip `ENABLE_SATELLITE_MAP_FEATURE` to `true`, or set
  * `VITE_ENABLE_SATELLITE_MAP=true` in `.env` / Cloudflare build environment variables.
  */
-export const ENABLE_SATELLITE_MAP_FEATURE = false;
+export const ENABLE_SATELLITE_MAP_FEATURE = DEFAULT_GAME_CONFIG.map.enableSatelliteMapFeature;
 
 export function isSatelliteMapFeatureEnabled(envValue?: string | boolean): boolean {
-  if (ENABLE_SATELLITE_MAP_FEATURE) return true;
+  if (ENABLE_SATELLITE_MAP_FEATURE || ACTIVE_GAME_CONFIG.map.enableSatelliteMapFeature) return true;
   const raw =
     envValue !== undefined
       ? envValue

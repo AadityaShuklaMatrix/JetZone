@@ -1,4 +1,5 @@
 import type { BoostPhase, WaypointOrder } from './flightModel';
+import type { GameConfig } from './gameConfig';
 
 export const BOT_OWNER_PREFIX = 'bot:';
 
@@ -189,6 +190,7 @@ export type ServerMessage =
       activeSkinId?: string;
       serverTimeMs: number;
       onlineCount: number;
+      config?: GameConfig;
       serverInfo?: ServerInfo;
       suggestedSpawn?: SuggestedSpawn;
       ownTerritories: NetTerritory[];

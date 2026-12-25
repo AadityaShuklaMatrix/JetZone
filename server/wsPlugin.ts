@@ -13,8 +13,7 @@ import {
   WorldPersistence,
 } from './gameWorld';
 import type { NetJetState, NetTerritory } from '../src/netProtocol';
-
-const SIM_TICK_MS = 33;
+import { parseGameConfigOverrides } from '../src/gameConfig';
 
 class LocalJsonPersistence implements WorldPersistence {
   private readonly filePath: string;
@@ -156,8 +155,12 @@ export function globeJetWsPlugin(): Plugin {
 
       const dataPath = path.resolve(process.cwd(), 'data', 'local-world.json');
       const persistence = new LocalJsonPersistence(dataPath);
-      const world = new GameWorldCore(persistence);
-      const wss = new WebSocketServer({ noServer: true, maxPayload: 65_536 });
+      const gameConfig = parseGameConfigOverrides(process.env.GAME_CONFIG_OVERRIDES);
+      const world = new GameWorldCore(persistence, gameConfig);
+      const wss = new WebSocketServer({
+        noServer: true,
+        maxPayload: gameConfig.server.maxWsMessageBytes,
+      });
 
       let simTimer: ReturnType<typeof setInterval> | null = null;
       let nextSocketSeq = 1;
@@ -171,7 +174,7 @@ export function globeJetWsPlugin(): Plugin {
                 clearInterval(simTimer);
                 simTimer = null;
               }
-            }, SIM_TICK_MS);
+            }, gameConfig.server.simTickMs);
           }
         } else if (simTimer !== null) {
           clearInterval(simTimer);
@@ -182,9 +185,16 @@ export function globeJetWsPlugin(): Plugin {
       // Resume any pending returning jets or repairs from previous dev run
       syncSimTimer();
 
-      // Mount /api/net-info and /api/auth/* routes on Vite's HTTP middleware
+      // Mount /api/config, /api/net-info and /api/auth/* routes on Vite's HTTP middleware
       server.middlewares.use(async (req, res, next) => {
         const rawUrl = req.url ?? '';
+        if (rawUrl === '/api/config' && (req.method === 'GET' || !req.method)) {
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json');
+          res.setHeader('Cache-Control', 'no-store');
+          res.end(JSON.stringify(world.getConfig(), null, 2));
+          return;
+        }
         if (rawUrl === '/api/net-info' && (req.method === 'GET' || !req.method)) {
           res.statusCode = 200;
           res.setHeader('Content-Type', 'application/json');

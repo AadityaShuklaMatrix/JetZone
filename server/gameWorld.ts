@@ -23,6 +23,14 @@ import {
   DEFAULT_SKIN_ID,
   isValidAircraftSkin,
 } from '../src/aircraftCatalog';
+import {
+  DEFAULT_GAME_CONFIG,
+  getDerivedServerLimits,
+  resolveGameConfig,
+  type DerivedServerLimits,
+  type GameConfig,
+  type PartialGameConfig,
+} from '../src/gameConfig';
 
 export interface ApproxGeoHint {
   lat: number;
@@ -94,58 +102,34 @@ interface ServerBullet {
 }
 
 const METERS_PER_DEG_LAT = 111_320;
-const BULLET_DAMAGE = 5;
-const BULLET_MAX_RANGE_KM = 12;
-const BULLET_MIN_SPEED_KMH = 3000;
-const BULLET_MAX_SPEED_KMH = 14600; // 12000 max boosted jet + 2200 muzzle + margin
-const BULLET_MAX_AMMO = 40;
-const BULLET_REFILL_AMOUNT = 10;
-const BULLET_REFILL_INTERVAL_MS = 10_000;
-const BULLET_MIN_FIRE_INTERVAL_MS = 80;
-const JET_HIT_RADIUS_KM = 0.25;
-const REPAIR_TICK_MS = 500;
-const REPAIR_HP_PER_TICK = 5; // +10 HP/sec while landed
-const WIPEOUT_RESPAWN_DELAY_SEC = 15;
-const CRUISE_SPEED_KMH = 1000;
-const MAX_JET_SPEED_KMH = 12200; // 8000 max throttle + 4000 boost + margin
-const MAX_TURN_RATE_DEG_PER_SEC = 150;
-const MAX_OWNED_JETS = 6;
-const MAX_WS_MESSAGE_BYTES = 65_536;
-const WS_RATE_BURST = 60;
-const WS_RATE_REFILL_PER_SEC = 40;
-const WS_RATE_MAX_VIOLATIONS = 30;
-const WS_MALFORMED_VIOLATION_WEIGHT = 3;
-const CRUISE_TURN_RATE_DEG_PER_SEC = 75;
-const LANDING_TOUCHDOWN_RADIUS_KM = 0.35;
-const AUTOPILOT_BROADCAST_MS = 250;
-const AUTOPILOT_PERSIST_MS = 2000;
-export const DISCONNECT_GRACE_MS = 60_000; // 60s offline grace period before removing bases & jets
 const DISCONNECT_CLEANUP_INTERVAL_MS = 1000;
-export const GUEST_IDLE_TTL_MS = 30 * 60 * 1000; // 30 minutes offline before guest cleanup
 const GUEST_PRUNE_INTERVAL_MS = 60_000;
-export const TERRITORY_MIN_SEPARATION_KM = 6.0;
 const TERRITORY_GRID_CELL_DEG = 0.1; // ~11.1 km latitude cell for O(1) spatial overlap checks
 const ACTIVITY_BUCKET_DEG = 0.5; // ~55 km coarse activity cell for O(1) active-zone guest spawns
 const MAX_HOT_BUCKETS = 16; // Bounded top-K active buckets so 100k players stay O(1)
 
-export const BOT_MAX_ACTIVE = 64;
-export const BOT_FIRST_SPAWN_DELAY_MS = 7_000;
-export const BOT_RESPAWN_MIN_DELAY_MS = 45_000;
-export const BOT_RESPAWN_MAX_DELAY_MS = 120_000;
-export const BOT_SPAWN_MIN_DIST_KM = 18;
-export const BOT_SPAWN_MAX_DIST_KM = 22;
-export const BOT_BASE_ORBIT_RADIUS_KM = 5.5;
-export const BOT_DESPAWN_DIST_KM = 85;
-export const BOT_BANDIT_HP = 60;
-export const BOT_BANDIT_SPEED_KMH = 2400;
-export const BOT_TURN_RATE_DEG_PER_SEC = 75;
-export const BOT_FIRE_RANGE_KM = 10;
-export const BOT_FIRE_CONE_DEG = 14;
-export const BOT_FIRE_INTERVAL_MS = 450;
-export const BOT_BREAKOFF_DIST_KM = 2.5;
-export const BOT_BREAKOFF_DURATION_MS = 3000;
-export const BOT_PARKED_DEPART_MS = 25_000;
-export const BOT_BROADCAST_MS = 120;
+// Backward-compatible exported defaults (live runtime values come from this.config / src/gameConfig.ts)
+export const DISCONNECT_GRACE_MS = DEFAULT_GAME_CONFIG.fleet.disconnectGraceMs;
+export const GUEST_IDLE_TTL_MS = DEFAULT_GAME_CONFIG.fleet.guestIdleTtlMs;
+export const TERRITORY_MIN_SEPARATION_KM = DEFAULT_GAME_CONFIG.map.territoryMinSeparationKm;
+export const BOT_MAX_ACTIVE = DEFAULT_GAME_CONFIG.bots.maxActiveBots;
+export const BOT_FIRST_SPAWN_DELAY_MS = DEFAULT_GAME_CONFIG.bots.firstSpawnDelayMs;
+export const BOT_RESPAWN_MIN_DELAY_MS = DEFAULT_GAME_CONFIG.bots.respawnMinDelayMs;
+export const BOT_RESPAWN_MAX_DELAY_MS = DEFAULT_GAME_CONFIG.bots.respawnMaxDelayMs;
+export const BOT_SPAWN_MIN_DIST_KM = DEFAULT_GAME_CONFIG.bots.spawnMinDistKm;
+export const BOT_SPAWN_MAX_DIST_KM = DEFAULT_GAME_CONFIG.bots.spawnMaxDistKm;
+export const BOT_BASE_ORBIT_RADIUS_KM = DEFAULT_GAME_CONFIG.bots.baseOrbitRadiusKm;
+export const BOT_DESPAWN_DIST_KM = DEFAULT_GAME_CONFIG.bots.despawnDistKm;
+export const BOT_BANDIT_HP = DEFAULT_GAME_CONFIG.bots.banditHp;
+export const BOT_BANDIT_SPEED_KMH = DEFAULT_GAME_CONFIG.bots.banditSpeedKmh;
+export const BOT_TURN_RATE_DEG_PER_SEC = DEFAULT_GAME_CONFIG.bots.turnRateDegPerSec;
+export const BOT_FIRE_RANGE_KM = DEFAULT_GAME_CONFIG.bots.fireRangeKm;
+export const BOT_FIRE_CONE_DEG = DEFAULT_GAME_CONFIG.bots.fireConeDeg;
+export const BOT_FIRE_INTERVAL_MS = DEFAULT_GAME_CONFIG.bots.fireIntervalMs;
+export const BOT_BREAKOFF_DIST_KM = DEFAULT_GAME_CONFIG.bots.breakoffDistKm;
+export const BOT_BREAKOFF_DURATION_MS = DEFAULT_GAME_CONFIG.bots.breakoffDurationMs;
+export const BOT_PARKED_DEPART_MS = DEFAULT_GAME_CONFIG.bots.parkedDepartMs;
+export const BOT_BROADCAST_MS = DEFAULT_GAME_CONFIG.bots.broadcastMs;
 
 interface ServerBotState {
   jetId: string;
@@ -385,9 +369,18 @@ export class GameWorldCore {
   private lastGuestPruneMs = 0;
   private lastDisconnectCleanupMs = 0;
 
-  constructor(persistence: WorldPersistence) {
+  private readonly config: GameConfig;
+  private readonly limits: DerivedServerLimits;
+
+  constructor(persistence: WorldPersistence, configOverrides?: PartialGameConfig | GameConfig) {
     this.persistence = persistence;
+    this.config = resolveGameConfig(configOverrides);
+    this.limits = getDerivedServerLimits(this.config);
     this.hydrate();
+  }
+
+  public getConfig(): GameConfig {
+    return this.config;
   }
 
   private hydrate(): void {
@@ -400,7 +393,7 @@ export class GameWorldCore {
         this.accountsByGoogleSub.set(acc.googleSub, acc);
       }
       if (acc.authProvider === 'guest') {
-        this.offlineGuestExpiryMs.set(acc.id, acc.createdAtMs + GUEST_IDLE_TTL_MS);
+        this.offlineGuestExpiryMs.set(acc.id, acc.createdAtMs + this.config.fleet.guestIdleTtlMs);
       }
     }
     for (const sess of snap.sessions) {
@@ -426,12 +419,12 @@ export class GameWorldCore {
             })();
       this.territories.set(normalized.id, normalized);
       this.indexTerritory(normalized);
-      this.pendingDisconnectCleanupMs.set(normalized.ownerId, now + DISCONNECT_GRACE_MS);
+      this.pendingDisconnectCleanupMs.set(normalized.ownerId, now + this.config.fleet.disconnectGraceMs);
     }
     for (const jet of snap.jets) {
       jet.pitStopTimerSec = null;
       this.jets.set(jet.id, jet);
-      this.pendingDisconnectCleanupMs.set(jet.ownerId, now + DISCONNECT_GRACE_MS);
+      this.pendingDisconnectCleanupMs.set(jet.ownerId, now + this.config.fleet.disconnectGraceMs);
     }
     this.pruneExpiredGuests(now);
   }
@@ -785,7 +778,7 @@ export class GameWorldCore {
       this.accountsByGoogleSub.set(account.googleSub, account);
     }
     if (account.authProvider === 'guest') {
-      this.offlineGuestExpiryMs.set(account.id, now + GUEST_IDLE_TTL_MS);
+      this.offlineGuestExpiryMs.set(account.id, now + this.config.fleet.guestIdleTtlMs);
     }
     this.persistence.saveAccount(account);
     return account;
@@ -1127,7 +1120,7 @@ export class GameWorldCore {
     this.offlineGuestExpiryMs.delete(userId);
     this.pendingDisconnectCleanupMs.delete(userId);
     this.socketRateLimits.set(userId, {
-      tokens: WS_RATE_BURST,
+      tokens: this.config.server.wsRateBurst,
       lastRefillMs: Date.now(),
       violations: 0,
     });
@@ -1182,6 +1175,7 @@ export class GameWorldCore {
       activeSkinId: loadout.skinId,
       serverTimeMs: nowConnect,
       onlineCount: this.connected.size,
+      config: this.config,
       ...(serverInfo ? { serverInfo } : {}),
       ...(suggestedSpawn ? { suggestedSpawn } : {}),
       ownTerritories,
@@ -1220,7 +1214,7 @@ export class GameWorldCore {
     const now = Date.now();
     const account = this.accounts.get(userId);
     if (account?.authProvider === 'guest') {
-      this.offlineGuestExpiryMs.set(userId, now + GUEST_IDLE_TTL_MS);
+      this.offlineGuestExpiryMs.set(userId, now + this.config.fleet.guestIdleTtlMs);
     }
     let hasWorldEntities = false;
     for (const t of this.territories.values()) {
@@ -1243,7 +1237,7 @@ export class GameWorldCore {
           phase: 'landing',
         };
       }
-      jet.speedKmh = CRUISE_SPEED_KMH;
+      jet.speedKmh = this.config.flight.minCruiseSpeedKmh;
       jet.boostPhase = 'ready';
       jet.timestampMs = now;
       this.persistence.saveJet(jet);
@@ -1254,7 +1248,7 @@ export class GameWorldCore {
       });
     }
     if (hasWorldEntities) {
-      this.pendingDisconnectCleanupMs.set(userId, now + DISCONNECT_GRACE_MS);
+      this.pendingDisconnectCleanupMs.set(userId, now + this.config.fleet.disconnectGraceMs);
     }
 
     this.broadcastExcept(userId, {
@@ -1297,22 +1291,27 @@ export class GameWorldCore {
   }
 
   private consumeServerAmmo(jetId: string, nowMs: number): boolean {
+    const maxAmmo = this.config.weapons.bulletMaxAmmo;
+    const refillAmount = this.config.weapons.bulletRefillAmount;
+    const refillIntervalMs = this.limits.bulletRefillIntervalMs;
+    const minFireIntervalMs = this.config.weapons.bulletMinFireIntervalMs;
+
     let state = this.jetAmmo.get(jetId);
     if (!state) {
-      state = { ammo: BULLET_MAX_AMMO, lastRefillMs: nowMs, lastShotMs: 0 };
+      state = { ammo: maxAmmo, lastRefillMs: nowMs, lastShotMs: 0 };
       this.jetAmmo.set(jetId, state);
     }
 
-    if (nowMs - state.lastShotMs < BULLET_MIN_FIRE_INTERVAL_MS) {
+    if (nowMs - state.lastShotMs < minFireIntervalMs) {
       return false;
     }
 
-    if (state.ammo < BULLET_MAX_AMMO) {
+    if (state.ammo < maxAmmo) {
       const elapsed = nowMs - state.lastRefillMs;
-      const ticks = Math.floor(elapsed / BULLET_REFILL_INTERVAL_MS);
+      const ticks = Math.floor(elapsed / refillIntervalMs);
       if (ticks > 0) {
-        state.ammo = Math.min(BULLET_MAX_AMMO, state.ammo + ticks * BULLET_REFILL_AMOUNT);
-        state.lastRefillMs += ticks * BULLET_REFILL_INTERVAL_MS;
+        state.ammo = Math.min(maxAmmo, state.ammo + ticks * refillAmount);
+        state.lastRefillMs += ticks * refillIntervalMs;
       }
     } else {
       state.lastRefillMs = nowMs;
@@ -1322,7 +1321,7 @@ export class GameWorldCore {
       return false;
     }
 
-    if (state.ammo === BULLET_MAX_AMMO) {
+    if (state.ammo === maxAmmo) {
       state.lastRefillMs = nowMs;
     }
     state.ammo -= 1;
@@ -1331,28 +1330,32 @@ export class GameWorldCore {
   }
 
   private consumeWsRateToken(userId: string, nowMs: number): boolean {
+    const burst = this.config.server.wsRateBurst;
+    const refillPerSec = this.config.server.wsRateRefillPerSec;
+    const maxViolations = this.config.server.wsRateMaxViolations;
+
     let state = this.socketRateLimits.get(userId);
     if (!state) {
-      state = { tokens: WS_RATE_BURST, lastRefillMs: nowMs, violations: 0 };
+      state = { tokens: burst, lastRefillMs: nowMs, violations: 0 };
       this.socketRateLimits.set(userId, state);
     }
 
     const elapsedSec = Math.max(0, (nowMs - state.lastRefillMs) / 1000);
     if (elapsedSec > 0) {
-      state.tokens = Math.min(WS_RATE_BURST, state.tokens + elapsedSec * WS_RATE_REFILL_PER_SEC);
+      state.tokens = Math.min(burst, state.tokens + elapsedSec * refillPerSec);
       state.lastRefillMs = nowMs;
     }
 
     if (state.tokens >= 1) {
       state.tokens -= 1;
-      if (state.tokens >= WS_RATE_BURST * 0.5 && state.violations > 0) {
+      if (state.tokens >= burst * 0.5 && state.violations > 0) {
         state.violations = Math.max(0, state.violations - 1);
       }
       return true;
     }
 
     state.violations += 1;
-    if (state.violations >= WS_RATE_MAX_VIOLATIONS) {
+    if (state.violations >= maxViolations) {
       this.kickFloodingSocket(userId);
     }
     return false;
@@ -1361,9 +1364,10 @@ export class GameWorldCore {
   private penalizeWsMalformed(userId: string): void {
     const state = this.socketRateLimits.get(userId);
     if (!state) return;
-    state.tokens = Math.max(0, state.tokens - WS_MALFORMED_VIOLATION_WEIGHT);
-    state.violations += WS_MALFORMED_VIOLATION_WEIGHT;
-    if (state.violations >= WS_RATE_MAX_VIOLATIONS) {
+    const weight = this.config.server.wsMalformedViolationWeight;
+    state.tokens = Math.max(0, state.tokens - weight);
+    state.violations += weight;
+    if (state.violations >= this.config.server.wsRateMaxViolations) {
       this.kickFloodingSocket(userId);
     }
   }
@@ -1390,7 +1394,7 @@ export class GameWorldCore {
     // cannot burn server CPU or broadcast bandwidth with packet/garbage storms.
     if (!this.consumeWsRateToken(userId, now)) return;
 
-    if (typeof raw !== 'string' || raw.length > MAX_WS_MESSAGE_BYTES) {
+    if (typeof raw !== 'string' || raw.length > this.config.server.maxWsMessageBytes) {
       this.penalizeWsMalformed(userId);
       return;
     }
@@ -1536,7 +1540,8 @@ export class GameWorldCore {
         }
       } else {
         let ownedJetsCount = this.countOwnedJets(account.id);
-        for (const j of msg.jets.slice(0, MAX_OWNED_JETS)) {
+        const maxOwnedJets = this.config.fleet.maxOwnedJets;
+        for (const j of msg.jets.slice(0, maxOwnedJets)) {
           if (!j || typeof j.id !== 'string' || j.id.length === 0 || j.id.length > 96) continue;
           if (!isValidCoord(j.lat, j.lng) || !isFiniteNum(j.headingDeg)) continue;
 
@@ -1548,12 +1553,12 @@ export class GameWorldCore {
             }
             continue;
           }
-          if (ownedJetsCount >= MAX_OWNED_JETS) break;
+          if (ownedJetsCount >= maxOwnedJets) break;
 
           const flying = Boolean(j.flying);
           const speedKmh =
             flying && isFiniteNum(j.speedKmh)
-              ? Math.max(0, Math.min(MAX_JET_SPEED_KMH, j.speedKmh))
+              ? Math.max(0, Math.min(this.limits.maxJetSpeedKmh, j.speedKmh))
               : 0;
           const loadout = this.getValidatedAccountLoadout(account);
           const stamped: NetJetState = {
@@ -1573,10 +1578,10 @@ export class GameWorldCore {
             flying,
             landedTerritoryId: flying ? null : terr.id,
             pitStopTimerSec: null,
-            hp: 100,
-            maxHp: 100,
+            hp: this.config.fleet.defaultMaxHp,
+            maxHp: this.config.fleet.defaultMaxHp,
             boostPhase: 'ready',
-            boostTimerSec: 15,
+            boostTimerSec: this.config.flight.boostDurationSec,
             waypoint: null,
             aircraftId: loadout.aircraftId,
             skinId: loadout.skinId,
@@ -1622,25 +1627,30 @@ export class GameWorldCore {
       if (prev && prev.ownerId !== account.id) return;
 
       const flying = Boolean(j.flying);
-      const speedKmh = flying ? Math.max(0, Math.min(MAX_JET_SPEED_KMH, j.speedKmh)) : 0;
+      const speedKmh = flying ? Math.max(0, Math.min(this.limits.maxJetSpeedKmh, j.speedKmh)) : 0;
+      const maxTurnRate = this.config.server.maxTurnRateDegPerSec;
       const turnRateDegPerSec = flying
-        ? Math.max(-MAX_TURN_RATE_DEG_PER_SEC, Math.min(MAX_TURN_RATE_DEG_PER_SEC, j.turnRateDegPerSec))
+        ? Math.max(-maxTurnRate, Math.min(maxTurnRate, j.turnRateDegPerSec))
         : 0;
       const boostPhase =
         j.boostPhase === 'boosting' || j.boostPhase === 'cooldown' ? j.boostPhase : 'ready';
-      const boostTimerSec = Math.max(0, Math.min(20, j.boostTimerSec));
+      const maxBoostTimer = Math.max(
+        this.config.flight.boostDurationSec,
+        this.config.flight.boostCooldownSec
+      ) + 5;
+      const boostTimerSec = Math.max(0, Math.min(maxBoostTimer, j.boostTimerSec));
 
       if (!prev) {
         // Only allow creating a brand-new wingman if parked near an owned territory and below fleet cap
         if (flying) return;
-        if (this.countOwnedJets(account.id) >= MAX_OWNED_JETS) return;
+        if (this.countOwnedJets(account.id) >= this.config.fleet.maxOwnedJets) return;
         const parentTerr = this.territories.get(j.parentTerritoryId);
         if (!parentTerr || parentTerr.ownerId !== account.id) return;
         if (approxDistanceKm(j.lat, j.lng, parentTerr.centerLat, parentTerr.centerLng) > 2.5) return;
       } else if (prev.flying && flying) {
         // Reject impossible teleportation jumps while airborne
         const elapsedSec = Math.max(0.05, (now - prev.timestampMs) / 1000);
-        const maxPlausibleKm = (MAX_JET_SPEED_KMH / 3600) * elapsedSec * 1.6 + 2.5;
+        const maxPlausibleKm = (this.limits.maxJetSpeedKmh / 3600) * elapsedSec * 1.6 + 2.5;
         const jumpKm = approxDistanceKm(prev.lat, prev.lng, j.lat, j.lng);
         if (jumpKm > maxPlausibleKm) {
           return;
@@ -1712,7 +1722,10 @@ export class GameWorldCore {
         originLng = s.lng;
       }
 
-      const clampedSpeed = Math.max(BULLET_MIN_SPEED_KMH, Math.min(BULLET_MAX_SPEED_KMH, s.speedKmh));
+      const clampedSpeed = Math.max(
+        this.config.weapons.bulletMinSpeedKmh,
+        Math.min(this.limits.bulletMaxSpeedKmh, s.speedKmh)
+      );
       const headingDeg = wrapHeadingDeg(s.headingDeg);
 
       const stampedShot: NetShotEvent = {
@@ -1738,8 +1751,8 @@ export class GameWorldCore {
         headingDeg: stampedShot.headingDeg,
         speedKmh: stampedShot.speedKmh,
         traveledKm: 0,
-        maxRangeKm: BULLET_MAX_RANGE_KM,
-        damage: BULLET_DAMAGE,
+        maxRangeKm: this.config.weapons.bulletMaxRangeKm,
+        damage: this.config.weapons.bulletDamage,
       });
     } else if (msg.type === 'DELETE_JET') {
       if (typeof msg.jetId !== 'string') return;
@@ -1806,7 +1819,7 @@ export class GameWorldCore {
       this.stepDisconnectedAutopilot(nowMs, autopilotDtSec);
     }
 
-    if (nowMs - this.lastRepairMs >= REPAIR_TICK_MS) {
+    if (nowMs - this.lastRepairMs >= this.config.fleet.repairTickMs) {
       this.lastRepairMs = nowMs;
       if (this.hasRepairingJets()) {
         this.stepRepairs(nowMs);
@@ -1891,7 +1904,7 @@ export class GameWorldCore {
           next.lng
         );
 
-        if (distKm <= JET_HIT_RADIUS_KM) {
+        if (distKm <= this.config.weapons.jetHitRadiusKm) {
           targetJet.hp = Math.max(0, targetJet.hp - b.damage);
           const destroyed = targetJet.hp <= 0;
 
@@ -1983,10 +1996,10 @@ export class GameWorldCore {
                       flying: false,
                       landedTerritoryId: parentTerr.id,
                       pitStopTimerSec: null,
-                      hp: 100,
-                      maxHp: 100,
+                      hp: this.config.fleet.defaultMaxHp,
+                      maxHp: this.config.fleet.defaultMaxHp,
                       boostPhase: 'ready',
-                      boostTimerSec: 15,
+                      boostTimerSec: this.config.flight.boostDurationSec,
                       waypoint: null,
                       aircraftId: victimLoadout.aircraftId,
                       skinId: victimLoadout.skinId,
@@ -2019,7 +2032,7 @@ export class GameWorldCore {
                 capturedTerritory,
                 spawnedJet,
                 victimWipedOut: victimRemainingJets === 0,
-                respawnDelaySec: WIPEOUT_RESPAWN_DELAY_SEC,
+                respawnDelaySec: this.config.fleet.wipeoutRespawnDelaySec,
                 timestampMs: nowMs,
               };
               this.broadcastAll({ type: 'TERRITORY_CAPTURED', capture: captureEvent });
@@ -2040,8 +2053,8 @@ export class GameWorldCore {
   }
 
   private stepDisconnectedAutopilot(nowMs: number, dtSec: number): void {
-    const shouldBroadcast = nowMs - this.lastAutopilotBroadcastMs >= AUTOPILOT_BROADCAST_MS;
-    const shouldPersist = nowMs - this.lastAutopilotPersistMs >= AUTOPILOT_PERSIST_MS;
+    const shouldBroadcast = nowMs - this.lastAutopilotBroadcastMs >= this.config.server.autopilotBroadcastMs;
+    const shouldPersist = nowMs - this.lastAutopilotPersistMs >= this.config.server.autopilotPersistMs;
     if (shouldBroadcast) this.lastAutopilotBroadcastMs = nowMs;
     if (shouldPersist) this.lastAutopilotPersistMs = nowMs;
 
@@ -2071,7 +2084,7 @@ export class GameWorldCore {
 
       const targetBearing = bearingDegBetween(jet.lat, jet.lng, home.centerLat, home.centerLng);
       const delta = shortestAngleDeltaDeg(jet.headingDeg, targetBearing);
-      const maxStep = CRUISE_TURN_RATE_DEG_PER_SEC * dtSec;
+      const maxStep = this.config.flight.cruiseTurnRateDegPerSec * dtSec;
       let turnRate = 0;
       if (Math.abs(delta) > 0.5) {
         const clamped = Math.max(-maxStep, Math.min(maxStep, delta));
@@ -2079,7 +2092,7 @@ export class GameWorldCore {
         turnRate = clamped / dtSec;
       }
 
-      jet.speedKmh = CRUISE_SPEED_KMH;
+      jet.speedKmh = this.config.flight.minCruiseSpeedKmh;
       jet.turnRateDegPerSec = turnRate;
       const distMeters = ((jet.speedKmh * 1000) / 3600) * dtSec;
       const next = advanceCoords(jet.lat, jet.lng, jet.headingDeg, distMeters);
@@ -2088,7 +2101,7 @@ export class GameWorldCore {
       jet.timestampMs = nowMs;
 
       const distToCenter = approxDistanceKm(jet.lat, jet.lng, home.centerLat, home.centerLng);
-      const reachedCenter = distToCenter <= LANDING_TOUCHDOWN_RADIUS_KM;
+      const reachedCenter = distToCenter <= this.config.fleet.landingTouchdownRadiusKm;
 
       if (reachedCenter) {
         jet.lat = home.centerLat;
@@ -2116,7 +2129,7 @@ export class GameWorldCore {
     for (const j of this.jets.values()) {
       if (isBotOwnerId(j.ownerId)) continue;
       if (!j.flying && j.hp > 0 && j.hp < j.maxHp) {
-        j.hp = Math.min(j.maxHp, j.hp + REPAIR_HP_PER_TICK);
+        j.hp = Math.min(j.maxHp, j.hp + this.limits.repairHpPerTick);
         j.timestampMs = nowMs;
         this.persistence.saveJet(j);
         const repairEvent: NetJetRepairEvent = {
@@ -2197,13 +2210,15 @@ export class GameWorldCore {
       missionNumber: 0,
       streak: 0,
       activeBotIds: new Set<string>(),
-      nextSpawnAtMs: nowMs + BOT_FIRST_SPAWN_DELAY_MS,
+      nextSpawnAtMs: nowMs + this.config.bots.firstSpawnDelayMs,
     });
   }
 
   private nextRandomBotDelayMs(): number {
-    const span = BOT_RESPAWN_MAX_DELAY_MS - BOT_RESPAWN_MIN_DELAY_MS;
-    return BOT_RESPAWN_MIN_DELAY_MS + Math.floor(Math.random() * (span + 1));
+    const minMs = this.config.bots.respawnMinDelayMs;
+    const maxMs = this.config.bots.respawnMaxDelayMs;
+    const span = Math.max(0, maxMs - minMs);
+    return minMs + Math.floor(Math.random() * (span + 1));
   }
 
   private findAirborneJetForUser(userId: string): NetJetState | null {
@@ -2264,7 +2279,7 @@ export class GameWorldCore {
     mission: PlayerBotMissionState,
     nowMs: number
   ): void {
-    if (this.activeBots.size >= BOT_MAX_ACTIVE) return;
+    if (this.activeBots.size >= this.config.bots.maxActiveBots) return;
     const targetSock = this.connected.get(userId);
     if (!targetSock) return;
 
@@ -2277,7 +2292,8 @@ export class GameWorldCore {
 
     const spawnBearing = wrapHeadingDeg(targetAnchor.headingDeg + (seq % 2 === 0 ? 40 : -40));
     const spawnDistKm =
-      BOT_SPAWN_MIN_DIST_KM + (seq % 5) * ((BOT_SPAWN_MAX_DIST_KM - BOT_SPAWN_MIN_DIST_KM) / 4);
+      this.config.bots.spawnMinDistKm +
+      (seq % 5) * ((this.config.bots.spawnMaxDistKm - this.config.bots.spawnMinDistKm) / 4);
     const spawnPos = advanceCoords(targetAnchor.lat, targetAnchor.lng, spawnBearing, spawnDistKm * 1000);
     const headingToTarget = bearingDegBetween(spawnPos.lat, spawnPos.lng, targetAnchor.lat, targetAnchor.lng);
 
@@ -2290,15 +2306,15 @@ export class GameWorldCore {
       lat: spawnPos.lat,
       lng: spawnPos.lng,
       headingDeg: headingToTarget,
-      speedKmh: BOT_BANDIT_SPEED_KMH,
+      speedKmh: this.config.bots.banditSpeedKmh,
       turnRateDegPerSec: 0,
       flying: true,
       landedTerritoryId: null,
       pitStopTimerSec: null,
-      hp: BOT_BANDIT_HP,
-      maxHp: BOT_BANDIT_HP,
+      hp: this.config.bots.banditHp,
+      maxHp: this.config.bots.banditHp,
       boostPhase: 'ready',
-      boostTimerSec: 15,
+      boostTimerSec: this.config.flight.boostDurationSec,
       waypoint: null,
       aircraftId: 'interceptor-mk1',
       skinId: 'stealth-dark',
@@ -2311,7 +2327,7 @@ export class GameWorldCore {
       targetUserId: userId,
       missionNumber: missionNum,
       tier: 'bandit',
-      speedKmh: BOT_BANDIT_SPEED_KMH,
+      speedKmh: this.config.bots.banditSpeedKmh,
       breakOffUntilMs: 0,
       breakOffTurnDir: seq % 2 === 0 ? 1 : -1,
       lastShotMs: nowMs,
@@ -2399,7 +2415,7 @@ export class GameWorldCore {
         mission.nextSpawnAtMs = nowMs + 10_000;
         continue;
       }
-      if (this.activeBots.size >= BOT_MAX_ACTIVE) {
+      if (this.activeBots.size >= this.config.bots.maxActiveBots) {
         mission.nextSpawnAtMs = nowMs + 10_000;
         continue;
       }
@@ -2407,6 +2423,8 @@ export class GameWorldCore {
     }
 
     // 2. Step all active bots (orbit base while player is parked; intercept & fight the moment they take off)
+    const botTurnRate = this.config.bots.turnRateDegPerSec;
+    const baseOrbitRadiusKm = this.config.bots.baseOrbitRadiusKm;
     for (const bot of Array.from(this.activeBots.values())) {
       const botJet = this.jets.get(bot.jetId);
       if (!botJet) {
@@ -2432,16 +2450,16 @@ export class GameWorldCore {
         const distToBase = approxDistanceKm(botJet.lat, botJet.lng, baseAnchor.lat, baseAnchor.lng);
         const bearingToBase = bearingDegBetween(botJet.lat, botJet.lng, baseAnchor.lat, baseAnchor.lng);
         let desiredBearing: number;
-        if (distToBase > BOT_BASE_ORBIT_RADIUS_KM + 2.0) {
+        if (distToBase > baseOrbitRadiusKm + 2.0) {
           desiredBearing = bearingToBase;
         } else {
-          // Smooth clockwise/CCW tangent orbit at BOT_BASE_ORBIT_RADIUS_KM around the base
-          const radialError = Math.max(-1, Math.min(1, (distToBase - BOT_BASE_ORBIT_RADIUS_KM) / 3.0));
+          // Smooth clockwise/CCW tangent orbit at baseOrbitRadiusKm around the base
+          const radialError = Math.max(-1, Math.min(1, (distToBase - baseOrbitRadiusKm) / 3.0));
           const tangentOffset = (90 - radialError * 35) * bot.breakOffTurnDir;
           desiredBearing = wrapHeadingDeg(bearingToBase + tangentOffset);
         }
         const delta = shortestAngleDeltaDeg(botJet.headingDeg, desiredBearing);
-        const maxStep = BOT_TURN_RATE_DEG_PER_SEC * dtSec;
+        const maxStep = botTurnRate * dtSec;
         if (Math.abs(delta) > 0.5) {
           const clamped = Math.max(-maxStep, Math.min(maxStep, delta));
           botJet.headingDeg = wrapHeadingDeg(botJet.headingDeg + clamped);
@@ -2451,10 +2469,10 @@ export class GameWorldCore {
         const targetPos = estimateJetPos(targetJet, nowMs);
         const distKm = approxDistanceKm(botJet.lat, botJet.lng, targetPos.lat, targetPos.lng);
 
-        if (distKm > BOT_DESPAWN_DIST_KM) {
+        if (distKm > this.config.bots.despawnDistKm) {
           if (bot.targetLostSinceMs === null) {
             bot.targetLostSinceMs = nowMs;
-          } else if (nowMs - bot.targetLostSinceMs >= 20_000) {
+          } else if (nowMs - bot.targetLostSinceMs >= this.config.bots.parkedDepartMs) {
             const mission = this.playerBotMissions.get(bot.targetUserId);
             this.despawnSingleBot(bot.jetId);
             if (mission && mission.activeBotIds.size === 0) {
@@ -2466,15 +2484,15 @@ export class GameWorldCore {
           bot.targetLostSinceMs = null;
         }
 
-        if (distKm < BOT_BREAKOFF_DIST_KM && nowMs >= bot.breakOffUntilMs) {
-          bot.breakOffUntilMs = nowMs + BOT_BREAKOFF_DURATION_MS;
+        if (distKm < this.config.bots.breakoffDistKm && nowMs >= bot.breakOffUntilMs) {
+          bot.breakOffUntilMs = nowMs + this.config.bots.breakoffDurationMs;
           bot.breakOffTurnDir = bot.breakOffTurnDir === 1 ? -1 : 1;
         }
 
         if (nowMs < bot.breakOffUntilMs) {
-          const stepDeg = BOT_TURN_RATE_DEG_PER_SEC * dtSec * bot.breakOffTurnDir;
+          const stepDeg = botTurnRate * dtSec * bot.breakOffTurnDir;
           botJet.headingDeg = wrapHeadingDeg(botJet.headingDeg + stepDeg);
-          turnRate = BOT_TURN_RATE_DEG_PER_SEC * bot.breakOffTurnDir;
+          turnRate = botTurnRate * bot.breakOffTurnDir;
         } else {
           const desiredBearing = bearingDegBetween(
             botJet.lat,
@@ -2483,7 +2501,7 @@ export class GameWorldCore {
             targetPos.lng
           );
           const delta = shortestAngleDeltaDeg(botJet.headingDeg, desiredBearing);
-          const maxStep = BOT_TURN_RATE_DEG_PER_SEC * dtSec;
+          const maxStep = botTurnRate * dtSec;
           if (Math.abs(delta) > 0.5) {
             const clamped = Math.max(-maxStep, Math.min(maxStep, delta));
             botJet.headingDeg = wrapHeadingDeg(botJet.headingDeg + clamped);
@@ -2492,12 +2510,15 @@ export class GameWorldCore {
 
           // Fire cannon burst when lined up within range & cone
           if (
-            distKm <= BOT_FIRE_RANGE_KM &&
-            Math.abs(delta) <= BOT_FIRE_CONE_DEG &&
-            nowMs - bot.lastShotMs >= BOT_FIRE_INTERVAL_MS
+            distKm <= this.config.bots.fireRangeKm &&
+            Math.abs(delta) <= this.config.bots.fireConeDeg &&
+            nowMs - bot.lastShotMs >= this.config.bots.fireIntervalMs
           ) {
             bot.lastShotMs = nowMs;
-            const shotSpeed = Math.min(BULLET_MAX_SPEED_KMH, bot.speedKmh + 2200);
+            const shotSpeed = Math.min(
+              this.limits.bulletMaxSpeedKmh,
+              bot.speedKmh + this.config.weapons.bulletMuzzleVelocityBonusKmh
+            );
             const stampedShot: NetShotEvent = {
               ownerId: bot.ownerId,
               jetId: botJet.id,
@@ -2517,8 +2538,8 @@ export class GameWorldCore {
               headingDeg: stampedShot.headingDeg,
               speedKmh: stampedShot.speedKmh,
               traveledKm: 0,
-              maxRangeKm: BULLET_MAX_RANGE_KM,
-              damage: BULLET_DAMAGE,
+              maxRangeKm: this.config.weapons.bulletMaxRangeKm,
+              damage: this.config.weapons.bulletDamage,
             });
           }
         }
@@ -2532,7 +2553,7 @@ export class GameWorldCore {
       botJet.lng = next.lng;
       botJet.timestampMs = nowMs;
 
-      if (nowMs - bot.lastBroadcastMs >= BOT_BROADCAST_MS) {
+      if (nowMs - bot.lastBroadcastMs >= this.config.bots.broadcastMs) {
         bot.lastBroadcastMs = nowMs;
         this.broadcastAll({ type: 'JET_STATE', jet: botJet });
       }

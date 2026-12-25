@@ -1,3 +1,5 @@
+import { ACTIVE_GAME_CONFIG, DEFAULT_GAME_CONFIG } from './gameConfig';
+
 export interface TrailPoint {
   lat: number;
   lng: number;
@@ -47,26 +49,27 @@ export interface JetState {
   trail: TrailPoint[];
 }
 
-export const MIN_CRUISE_SPEED_KMH = 1000;
-export const MAX_CRUISE_SPEED_KMH = 8000;
+// Backward-compatible exported defaults (live runtime values come from ACTIVE_GAME_CONFIG / src/gameConfig.ts)
+export const MIN_CRUISE_SPEED_KMH = DEFAULT_GAME_CONFIG.flight.minCruiseSpeedKmh;
+export const MAX_CRUISE_SPEED_KMH = DEFAULT_GAME_CONFIG.flight.maxCruiseSpeedKmh;
 export const CRUISE_SPEED_KMH = MIN_CRUISE_SPEED_KMH;
-export const BOOST_BONUS_KMH = 4000; // +4,000 km/h on top of current throttle speed (up to 12,000 km/h)
+export const BOOST_BONUS_KMH = DEFAULT_GAME_CONFIG.flight.boostBonusKmh;
 export const BOOST_SPEED_KMH = CRUISE_SPEED_KMH + BOOST_BONUS_KMH;
-export const COOLDOWN_SPEED_KMH = 600;
-export const BOOST_DURATION_SEC = 15;
-export const BOOST_RECHARGE_RATE = 2.5; // Recharges 2.5s of fuel per second when released early
-export const BOOST_COOLDOWN_SEC = 5;
-export const DEFAULT_ORBIT_RADIUS_KM = 5;
+export const COOLDOWN_SPEED_KMH = DEFAULT_GAME_CONFIG.flight.cooldownSpeedKmh;
+export const BOOST_DURATION_SEC = DEFAULT_GAME_CONFIG.flight.boostDurationSec;
+export const BOOST_RECHARGE_RATE = DEFAULT_GAME_CONFIG.flight.boostRechargeRate;
+export const BOOST_COOLDOWN_SEC = DEFAULT_GAME_CONFIG.flight.boostCooldownSec;
+export const DEFAULT_ORBIT_RADIUS_KM = DEFAULT_GAME_CONFIG.flight.defaultOrbitRadiusKm;
 
-export const CRUISE_TURN_RATE_DEG_PER_SEC = 75;
-export const MAX_CRUISE_TURN_RATE_DEG_PER_SEC = 50;
-export const BOOST_TURN_RATE_DEG_PER_SEC = 42;
-export const COOLDOWN_TURN_RATE_DEG_PER_SEC = 95;
-export const DEFAULT_MAX_HP = 100;
-export const BASE_REPAIR_HP_PER_SEC = 10;
-export const PIT_STOP_DURATION_SEC = 600; // 10 minutes on non-home owned territory
-export const AFTERBURNER_IGNITION_DURATION_SEC = 0.36;
-export const AFTERBURNER_KICK_DURATION_SEC = 0.14;
+export const CRUISE_TURN_RATE_DEG_PER_SEC = DEFAULT_GAME_CONFIG.flight.cruiseTurnRateDegPerSec;
+export const MAX_CRUISE_TURN_RATE_DEG_PER_SEC = DEFAULT_GAME_CONFIG.flight.maxCruiseTurnRateDegPerSec;
+export const BOOST_TURN_RATE_DEG_PER_SEC = DEFAULT_GAME_CONFIG.flight.boostTurnRateDegPerSec;
+export const COOLDOWN_TURN_RATE_DEG_PER_SEC = DEFAULT_GAME_CONFIG.flight.cooldownTurnRateDegPerSec;
+export const DEFAULT_MAX_HP = DEFAULT_GAME_CONFIG.fleet.defaultMaxHp;
+export const BASE_REPAIR_HP_PER_SEC = DEFAULT_GAME_CONFIG.fleet.baseRepairHpPerSec;
+export const PIT_STOP_DURATION_SEC = DEFAULT_GAME_CONFIG.fleet.pitStopDurationSec;
+export const AFTERBURNER_IGNITION_DURATION_SEC = DEFAULT_GAME_CONFIG.flight.afterburnerIgnitionDurationSec;
+export const AFTERBURNER_KICK_DURATION_SEC = DEFAULT_GAME_CONFIG.flight.afterburnerKickDurationSec;
 
 export interface AfterburnerIgnitionEffect {
   active: boolean;
@@ -109,14 +112,16 @@ export function computeAfterburnerIgnitionEffect(remainingSec: number): Afterbur
     };
   }
 
-  const clampedRem = Math.min(AFTERBURNER_IGNITION_DURATION_SEC, remainingSec);
-  const elapsed = AFTERBURNER_IGNITION_DURATION_SEC - clampedRem;
-  const progress = Math.min(1, Math.max(0, elapsed / AFTERBURNER_IGNITION_DURATION_SEC));
+  const ignitionDur = ACTIVE_GAME_CONFIG.flight.afterburnerIgnitionDurationSec;
+  const kickDur = ACTIVE_GAME_CONFIG.flight.afterburnerKickDurationSec;
+  const clampedRem = Math.min(ignitionDur, remainingSec);
+  const elapsed = ignitionDur - clampedRem;
+  const progress = Math.min(1, Math.max(0, elapsed / ignitionDur));
 
   let forwardSurgePx = 0;
   let cameraKickPx = 0;
-  if (elapsed < AFTERBURNER_KICK_DURATION_SEC) {
-    const kickT = elapsed / AFTERBURNER_KICK_DURATION_SEC;
+  if (elapsed < kickDur) {
+    const kickT = elapsed / kickDur;
     const impulse = Math.sin(kickT * Math.PI) * Math.exp(-kickT * 1.8);
     forwardSurgePx = impulse * 9.5;
     cameraKickPx = impulse * 7.5;
@@ -191,22 +196,25 @@ export function createParkedJet(
   headingDeg = 0,
   landedTerritoryId: string | null = null
 ): JetState {
+  const minCruise = ACTIVE_GAME_CONFIG.flight.minCruiseSpeedKmh;
+  const maxHp = ACTIVE_GAME_CONFIG.fleet.defaultMaxHp;
+  const boostDur = ACTIVE_GAME_CONFIG.flight.boostDurationSec;
   return {
     lat,
     lng,
     headingDeg: wrapHeadingDeg(headingDeg),
     speedKmh: 0,
-    throttleSpeedKmh: CRUISE_SPEED_KMH,
+    throttleSpeedKmh: minCruise,
     flying: false,
     landedTerritoryId,
     landingTargetTerritoryId: null,
     pitStopTimerSec: null,
     bankDeg: 0,
-    hp: DEFAULT_MAX_HP,
-    maxHp: DEFAULT_MAX_HP,
+    hp: maxHp,
+    maxHp,
     boostPhase: 'ready',
-    boostFuelSec: BOOST_DURATION_SEC,
-    boostTimerSec: BOOST_DURATION_SEC,
+    boostFuelSec: boostDur,
+    boostTimerSec: boostDur,
     waypoint: null,
     trail: [],
   };
@@ -214,16 +222,18 @@ export function createParkedJet(
 
 export function takeOffJet(jet: JetState): void {
   if (jet.flying) return;
+  const minCruise = ACTIVE_GAME_CONFIG.flight.minCruiseSpeedKmh;
+  const boostDur = ACTIVE_GAME_CONFIG.flight.boostDurationSec;
   jet.flying = true;
   jet.landedTerritoryId = null;
   jet.landingTargetTerritoryId = null;
   jet.pitStopTimerSec = null;
-  jet.speedKmh = CRUISE_SPEED_KMH;
-  jet.throttleSpeedKmh = CRUISE_SPEED_KMH;
+  jet.speedKmh = minCruise;
+  jet.throttleSpeedKmh = minCruise;
   jet.bankDeg = 0;
   jet.boostPhase = 'ready';
-  jet.boostFuelSec = BOOST_DURATION_SEC;
-  jet.boostTimerSec = BOOST_DURATION_SEC;
+  jet.boostFuelSec = boostDur;
+  jet.boostTimerSec = boostDur;
   jet.trail = [{ lat: jet.lat, lng: jet.lng }];
 }
 
@@ -232,13 +242,15 @@ export function landJetAtTerritory(
   territoryId: string,
   _isHomeTerritory = true
 ): void {
+  const minCruise = ACTIVE_GAME_CONFIG.flight.minCruiseSpeedKmh;
+  const boostDur = ACTIVE_GAME_CONFIG.flight.boostDurationSec;
   jet.flying = false;
   jet.speedKmh = 0;
-  jet.throttleSpeedKmh = CRUISE_SPEED_KMH;
+  jet.throttleSpeedKmh = minCruise;
   jet.bankDeg = 0;
   jet.boostPhase = 'ready';
-  jet.boostFuelSec = BOOST_DURATION_SEC;
-  jet.boostTimerSec = BOOST_DURATION_SEC;
+  jet.boostFuelSec = boostDur;
+  jet.boostTimerSec = boostDur;
   jet.waypoint = null;
   jet.landingTargetTerritoryId = null;
   jet.landedTerritoryId = territoryId;
@@ -274,7 +286,7 @@ export function cancelJetLanding(jet: JetState): void {
 export function activateBoost(jet: JetState): boolean {
   if (!jet.flying || jet.boostPhase !== 'ready') return false;
   jet.boostPhase = 'boosting';
-  jet.boostTimerSec = BOOST_DURATION_SEC;
+  jet.boostTimerSec = ACTIVE_GAME_CONFIG.flight.boostDurationSec;
   return true;
 }
 
@@ -282,7 +294,7 @@ export function setJetWaypoint(
   jet: JetState,
   lat: number,
   lng: number,
-  orbitRadiusKm = DEFAULT_ORBIT_RADIUS_KM
+  orbitRadiusKm = ACTIVE_GAME_CONFIG.flight.defaultOrbitRadiusKm
 ): void {
   if (!jet.flying) {
     takeOffJet(jet);
@@ -297,21 +309,23 @@ export function setJetWaypoint(
 }
 
 export function setJetThrottleSpeed(jet: JetState, speedKmh: number): void {
+  const f = ACTIVE_GAME_CONFIG.flight;
   jet.throttleSpeedKmh = Math.max(
-    MIN_CRUISE_SPEED_KMH,
-    Math.min(MAX_CRUISE_SPEED_KMH, Math.round(speedKmh))
+    f.minCruiseSpeedKmh,
+    Math.min(f.maxCruiseSpeedKmh, Math.round(speedKmh))
   );
 }
 
 export function getJetTurnRate(jet: JetState): number {
-  if (jet.boostPhase === 'boosting') return BOOST_TURN_RATE_DEG_PER_SEC;
-  if (jet.boostPhase === 'cooldown') return COOLDOWN_TURN_RATE_DEG_PER_SEC;
+  const f = ACTIVE_GAME_CONFIG.flight;
+  if (jet.boostPhase === 'boosting') return f.boostTurnRateDegPerSec;
+  if (jet.boostPhase === 'cooldown') return f.cooldownTurnRateDegPerSec;
   const ratio =
-    (jet.throttleSpeedKmh - MIN_CRUISE_SPEED_KMH) /
-    Math.max(1, MAX_CRUISE_SPEED_KMH - MIN_CRUISE_SPEED_KMH);
+    (jet.throttleSpeedKmh - f.minCruiseSpeedKmh) /
+    Math.max(1, f.maxCruiseSpeedKmh - f.minCruiseSpeedKmh);
   return (
-    CRUISE_TURN_RATE_DEG_PER_SEC +
-    (MAX_CRUISE_TURN_RATE_DEG_PER_SEC - CRUISE_TURN_RATE_DEG_PER_SEC) * Math.max(0, Math.min(1, ratio))
+    f.cruiseTurnRateDegPerSec +
+    (f.maxCruiseTurnRateDegPerSec - f.cruiseTurnRateDegPerSec) * Math.max(0, Math.min(1, ratio))
   );
 }
 
@@ -335,13 +349,15 @@ export function stepJet(
   const dt = Math.min(0.05, Math.max(0, dtSec));
   if (dt === 0) return;
 
+  const f = ACTIVE_GAME_CONFIG.flight;
+
   // Hold-to-boost fuel meter: cooldown triggers ONLY if drained all the way to 0s
   if (jet.boostPhase === 'cooldown') {
     jet.boostTimerSec -= dt;
     if (jet.boostTimerSec <= 0) {
       jet.boostPhase = 'ready';
-      jet.boostFuelSec = BOOST_DURATION_SEC;
-      jet.boostTimerSec = BOOST_DURATION_SEC;
+      jet.boostFuelSec = f.boostDurationSec;
+      jet.boostTimerSec = f.boostDurationSec;
     }
   } else if (boostHeld && jet.boostFuelSec > 0) {
     jet.boostPhase = 'boosting';
@@ -349,15 +365,15 @@ export function stepJet(
     jet.boostTimerSec = jet.boostFuelSec;
     if (jet.boostFuelSec <= 0) {
       jet.boostPhase = 'cooldown';
-      jet.boostTimerSec = BOOST_COOLDOWN_SEC;
+      jet.boostTimerSec = f.boostCooldownSec;
     }
   } else {
     jet.boostPhase = 'ready';
-    jet.boostFuelSec = Math.min(BOOST_DURATION_SEC, jet.boostFuelSec + BOOST_RECHARGE_RATE * dt);
+    jet.boostFuelSec = Math.min(f.boostDurationSec, jet.boostFuelSec + f.boostRechargeRate * dt);
     jet.boostTimerSec = jet.boostFuelSec;
   }
 
-  // Smoothly blend speed toward active phase target (throttle + 3,000 km/h while boosting)
+  // Smoothly blend speed toward active phase target (throttle + boostBonusKmh while boosting)
   // On final landing approach (< 3 km from base center), slow to approach speed for a tight dead-center touchdown
   let approachSpeedKmh: number | null = null;
   if (jet.waypoint?.phase === 'landing' && turnAxis === 0) {
@@ -370,9 +386,9 @@ export function stepJet(
     approachSpeedKmh !== null
       ? approachSpeedKmh
       : jet.boostPhase === 'boosting'
-        ? jet.throttleSpeedKmh + BOOST_BONUS_KMH
+        ? jet.throttleSpeedKmh + f.boostBonusKmh
         : jet.boostPhase === 'cooldown'
-          ? COOLDOWN_SPEED_KMH
+          ? f.cooldownSpeedKmh
           : jet.throttleSpeedKmh;
   const speedBlend = 1 - Math.exp(-6 * dt);
   jet.speedKmh += (targetSpeedKmh - jet.speedKmh) * speedBlend;

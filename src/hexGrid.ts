@@ -6,15 +6,17 @@
  * overlaps and render as crisp, symmetric regular hexagons on MapLibre.
  */
 
+import { DEFAULT_GAME_CONFIG } from './gameConfig';
+
 const EARTH_RADIUS_M = 6378137;
 const MAX_MERC_LAT = 84.5;
 const SQRT3 = Math.sqrt(3);
 
 /**
- * Flat-top hex circumradius in Web Mercator meters.
+ * Flat-top hex circumradius in Web Mercator meters (sourced from src/gameConfig.ts).
  * Yields ~28.8 km² at 18°N, ~20.3 km² at 37°N, ~12.6 km² at 51°N, and ~31.8 km² at 0°.
  */
-export const HEX_RADIUS_MERC_M = 3500;
+export const HEX_RADIUS_MERC_M = DEFAULT_GAME_CONFIG.map.hexRadiusMercM;
 
 export interface HexAxial {
   q: number;

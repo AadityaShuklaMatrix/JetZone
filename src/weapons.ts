@@ -1,4 +1,5 @@
 import { JetState } from './flightModel';
+import { ACTIVE_GAME_CONFIG, DEFAULT_GAME_CONFIG } from './gameConfig';
 
 export interface Bullet {
   id: number;
@@ -24,20 +25,22 @@ export interface GunState {
   bullets: Bullet[];
 }
 
-export const BULLET_MAX_AMMO = 40;
-export const BULLET_REFILL_AMOUNT = 10;
-export const BULLET_REFILL_INTERVAL_SEC = 10;
-export const BULLET_FIRE_INTERVAL_SEC = 0.12;
-export const BULLET_MAX_RANGE_KM = 12;
-export const BULLET_MIN_SPEED_KMH = 3000;
+// Backward-compatible exported defaults (live runtime values come from ACTIVE_GAME_CONFIG / src/gameConfig.ts)
+export const BULLET_MAX_AMMO = DEFAULT_GAME_CONFIG.weapons.bulletMaxAmmo;
+export const BULLET_REFILL_AMOUNT = DEFAULT_GAME_CONFIG.weapons.bulletRefillAmount;
+export const BULLET_REFILL_INTERVAL_SEC = DEFAULT_GAME_CONFIG.weapons.bulletRefillIntervalSec;
+export const BULLET_FIRE_INTERVAL_SEC = DEFAULT_GAME_CONFIG.weapons.bulletFireIntervalSec;
+export const BULLET_MAX_RANGE_KM = DEFAULT_GAME_CONFIG.weapons.bulletMaxRangeKm;
+export const BULLET_MIN_SPEED_KMH = DEFAULT_GAME_CONFIG.weapons.bulletMinSpeedKmh;
 
 const METERS_PER_DEG_LAT = 111_320;
 let nextBulletId = 1;
 
 export function createGunState(): GunState {
+  const maxAmmo = ACTIVE_GAME_CONFIG.weapons.bulletMaxAmmo;
   return {
-    ammo: BULLET_MAX_AMMO,
-    maxAmmo: BULLET_MAX_AMMO,
+    ammo: maxAmmo,
+    maxAmmo,
     fireCooldownSec: 0,
     refillTimerSec: 0,
     muzzleFlashSec: 0,
@@ -97,7 +100,7 @@ export function createRemoteBullet(
     headingDeg,
     speedKmh,
     traveledKm: 0,
-    maxRangeKm: BULLET_MAX_RANGE_KM,
+    maxRangeKm: ACTIVE_GAME_CONFIG.weapons.bulletMaxRangeKm,
     isRemote: true,
   };
 }
@@ -123,15 +126,21 @@ export function stepGun(
   gun.fireCooldownSec = Math.max(0, gun.fireCooldownSec - dt);
   gun.muzzleFlashSec = Math.max(0, gun.muzzleFlashSec - dt);
 
-  // 3. Timed ammo refill (+10 every 10s whenever below max)
+  const w = ACTIVE_GAME_CONFIG.weapons;
+  gun.maxAmmo = w.bulletMaxAmmo;
+  if (gun.ammo > gun.maxAmmo) {
+    gun.ammo = gun.maxAmmo;
+  }
+
+  // 3. Timed ammo refill whenever below max
   if (gun.ammo < gun.maxAmmo) {
     if (gun.refillTimerSec <= 0) {
-      gun.refillTimerSec = BULLET_REFILL_INTERVAL_SEC;
+      gun.refillTimerSec = w.bulletRefillIntervalSec;
     } else {
       gun.refillTimerSec -= dt;
       if (gun.refillTimerSec <= 0) {
-        gun.ammo = Math.min(gun.maxAmmo, gun.ammo + BULLET_REFILL_AMOUNT);
-        gun.refillTimerSec = gun.ammo < gun.maxAmmo ? BULLET_REFILL_INTERVAL_SEC : 0;
+        gun.ammo = Math.min(gun.maxAmmo, gun.ammo + w.bulletRefillAmount);
+        gun.refillTimerSec = gun.ammo < gun.maxAmmo ? w.bulletRefillIntervalSec : 0;
       }
     }
   } else {
@@ -141,7 +150,10 @@ export function stepGun(
   // 4. Fire along jet's current heading tangent when airborne
   if (jet && jet.flying && triggerHeld && gun.fireCooldownSec <= 0 && gun.ammo > 0) {
     const nose = advanceCoords(jet.lat, jet.lng, jet.headingDeg, 120);
-    const speedKmh = Math.max(BULLET_MIN_SPEED_KMH, jet.speedKmh + 2200);
+    const speedKmh = Math.max(
+      w.bulletMinSpeedKmh,
+      jet.speedKmh + w.bulletMuzzleVelocityBonusKmh
+    );
     const bullet: Bullet = {
       id: nextBulletId++,
       lat: nose.lat,
@@ -151,16 +163,16 @@ export function stepGun(
       headingDeg: jet.headingDeg,
       speedKmh,
       traveledKm: 0,
-      maxRangeKm: BULLET_MAX_RANGE_KM,
+      maxRangeKm: w.bulletMaxRangeKm,
       isRemote: false,
     };
     gun.bullets.push(bullet);
 
     gun.ammo -= 1;
     if (gun.refillTimerSec <= 0) {
-      gun.refillTimerSec = BULLET_REFILL_INTERVAL_SEC;
+      gun.refillTimerSec = w.bulletRefillIntervalSec;
     }
-    gun.fireCooldownSec = BULLET_FIRE_INTERVAL_SEC;
+    gun.fireCooldownSec = w.bulletFireIntervalSec;
     gun.muzzleFlashSec = 0.06;
     return bullet;
   }
