@@ -12,6 +12,7 @@ import { createParkedJet, setJetThrottleSpeed, stepJet, takeOffJet } from '../sr
 import { createGunState, stepGun } from '../src/weapons';
 import {
   GameWorldCore,
+  segmentIntersectsJetHitbox,
   type ClientSocket,
   type PersistedWorldSnapshot,
   type UserAccount,
@@ -242,5 +243,100 @@ describe('Centralized GameConfig & Cloudflare GAME_CONFIG_OVERRIDES', () => {
     expect(bullet).not.toBeNull();
     expect(bullet!.maxRangeKm).toBe(25);
     expect(bullet!.speedKmh).toBeGreaterThan(24000);
+  });
+
+  it('registers bullet hits anywhere across the oriented middle 75% of the aircraft and rejects outer tips', () => {
+    const jetLat = 18.0;
+    const jetLng = 79.5;
+    const halfLen = DEFAULT_GAME_CONFIG.weapons.jetHitboxLengthKm * 0.5; // 0.63 km
+    const halfWid = DEFAULT_GAME_CONFIG.weapons.jetHitboxWidthKm * 0.5;  // 0.60 km
+    const cosLat = Math.cos((jetLat * Math.PI) / 180);
+    const kmToLat = (km: number) => km / 111.32;
+    const kmToLng = (km: number) => km / (111.32 * cosLat);
+
+    // 1. Wing strike at 0.50 km east of center (heading North = 0 deg) -> HIT (old 0.25 km circle missed this)
+    const wingHit = segmentIntersectsJetHitbox(
+      jetLat,
+      jetLng,
+      0,
+      halfLen,
+      halfWid,
+      jetLat - kmToLat(1.5),
+      jetLng + kmToLng(0.5),
+      jetLat + kmToLat(1.5),
+      jetLng + kmToLng(0.5)
+    );
+    expect(wingHit.hit).toBe(true);
+
+    // 2. Fuselage strike at 0.55 km forward of center (bullet crossing West->East) -> HIT
+    const fuselageHit = segmentIntersectsJetHitbox(
+      jetLat,
+      jetLng,
+      0,
+      halfLen,
+      halfWid,
+      jetLat + kmToLat(0.55),
+      jetLng - kmToLng(1.5),
+      jetLat + kmToLat(0.55),
+      jetLng + kmToLng(1.5)
+    );
+    expect(fuselageHit.hit).toBe(true);
+
+    // 3. Outer wingtip miss at 0.72 km east (outside 0.60 km middle-75% half-width) -> MISS
+    const wingtipMiss = segmentIntersectsJetHitbox(
+      jetLat,
+      jetLng,
+      0,
+      halfLen,
+      halfWid,
+      jetLat - kmToLat(1.5),
+      jetLng + kmToLng(0.72),
+      jetLat + kmToLat(1.5),
+      jetLng + kmToLng(0.72)
+    );
+    expect(wingtipMiss.hit).toBe(false);
+
+    // 4. Rotated heading (90 deg = facing East): 0.61 km East is inside fuselage (0.63), 0.61 km North is outside wingspan (0.60)
+    const eastNoseHit = segmentIntersectsJetHitbox(
+      jetLat,
+      jetLng,
+      90,
+      halfLen,
+      halfWid,
+      jetLat - kmToLat(1.0),
+      jetLng + kmToLng(0.61),
+      jetLat + kmToLat(1.0),
+      jetLng + kmToLng(0.61)
+    );
+    expect(eastNoseHit.hit).toBe(true);
+
+    const northWingMiss = segmentIntersectsJetHitbox(
+      jetLat,
+      jetLng,
+      90,
+      halfLen,
+      halfWid,
+      jetLat + kmToLat(0.61),
+      jetLng - kmToLng(1.0),
+      jetLat + kmToLat(0.61),
+      jetLng + kmToLng(1.0)
+    );
+    expect(northWingMiss.hit).toBe(false);
+
+    // 5. High-speed bullet sweep (anti-tunneling): jumps from -2 km to +2 km in one tick -> HIT with exact entry fraction
+    const fastSweep = segmentIntersectsJetHitbox(
+      jetLat,
+      jetLng,
+      0,
+      halfLen,
+      halfWid,
+      jetLat - kmToLat(2.0),
+      jetLng,
+      jetLat + kmToLat(2.0),
+      jetLng
+    );
+    expect(fastSweep.hit).toBe(true);
+    expect(fastSweep.tHit).toBeGreaterThan(0.3);
+    expect(fastSweep.tHit).toBeLessThan(0.4);
   });
 });

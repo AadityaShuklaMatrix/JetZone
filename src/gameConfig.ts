@@ -70,8 +70,12 @@ export interface WeaponsConfig {
   bulletFireIntervalSec: number;
   /** Server anti-cheat minimum fire interval between shots (ms) */
   bulletMinFireIntervalMs: number;
-  /** Bullet-to-jet collision hit radius (km) */
+  /** Legacy fallback hit radius (km) */
   jetHitRadiusKm: number;
+  /** Oriented aircraft hitbox length along nose-to-tail axis (middle 75% of aircraft, km) */
+  jetHitboxLengthKm: number;
+  /** Oriented aircraft hitbox width across wingspan axis (middle 75% of aircraft, km) */
+  jetHitboxWidthKm: number;
 }
 
 export interface FleetAndHealthConfig {
@@ -221,7 +225,9 @@ export const DEFAULT_GAME_CONFIG: Readonly<GameConfig> = {
     bulletRefillIntervalSec: 10,
     bulletFireIntervalSec: 0.12,
     bulletMinFireIntervalMs: 80,
-    jetHitRadiusKm: 0.25,
+    jetHitRadiusKm: 0.63,
+    jetHitboxLengthKm: 1.26,
+    jetHitboxWidthKm: 1.2,
   },
   fleet: {
     defaultMaxHp: 100,
@@ -347,6 +353,8 @@ export function resolveGameConfig(overrides?: PartialGameConfig | null): GameCon
     cfg.weapons.bulletFireIntervalSec = pickNum(w.bulletFireIntervalSec, cfg.weapons.bulletFireIntervalSec, 0.03, 5);
     cfg.weapons.bulletMinFireIntervalMs = pickNum(w.bulletMinFireIntervalMs, cfg.weapons.bulletMinFireIntervalMs, 20, 5000);
     cfg.weapons.jetHitRadiusKm = pickNum(w.jetHitRadiusKm, cfg.weapons.jetHitRadiusKm, 0.05, 5);
+    cfg.weapons.jetHitboxLengthKm = pickNum(w.jetHitboxLengthKm, cfg.weapons.jetHitboxLengthKm, 0.1, 10);
+    cfg.weapons.jetHitboxWidthKm = pickNum(w.jetHitboxWidthKm, cfg.weapons.jetHitboxWidthKm, 0.1, 10);
   }
 
   if (overrides.fleet && typeof overrides.fleet === 'object') {

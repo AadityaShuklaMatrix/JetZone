@@ -293,31 +293,89 @@ function bearingDegBetween(fromLat: number, fromLng: number, toLat: number, toLn
   return wrapHeadingDeg((Math.atan2(dEast, dNorth) * 180) / Math.PI);
 }
 
-/** Minimum distance in km from point P to line segment A-B on local tangent plane */
-function pointToSegmentDistKm(
-  pLat: number,
-  pLng: number,
+/**
+ * Oriented 2D hitbox test (middle 75% of aircraft fuselage & wingspan) using
+ * exact swept-segment vs. local-space AABB (Liang-Barsky slab intersection).
+ * Zero allocations, O(1), immune to high-speed bullet tunneling.
+ * Returns { hit: true, tHit } where tHit in [0, 1] is the entry fraction along A->B.
+ */
+export function segmentIntersectsJetHitbox(
+  jetLat: number,
+  jetLng: number,
+  jetHeadingDeg: number,
+  halfLengthKm: number,
+  halfWidthKm: number,
   aLat: number,
   aLng: number,
   bLat: number,
   bLng: number
-): number {
-  const cosLat = Math.max(0.1, Math.cos((pLat * Math.PI) / 180));
-  const ax = shortestLngDelta(pLng, aLng) * 111.32 * cosLat;
-  const ay = (aLat - pLat) * 111.32;
-  const bx = shortestLngDelta(pLng, bLng) * 111.32 * cosLat;
-  const by = (bLat - pLat) * 111.32;
+): { hit: boolean; tHit: number } {
+  const cosLat = Math.max(0.1, Math.cos((jetLat * Math.PI) / 180));
+  const aEast = shortestLngDelta(jetLng, aLng) * 111.32 * cosLat;
+  const aNorth = (aLat - jetLat) * 111.32;
+  const bEast = shortestLngDelta(jetLng, bLng) * 111.32 * cosLat;
+  const bNorth = (bLat - jetLat) * 111.32;
 
-  const dx = bx - ax;
-  const dy = by - ay;
-  const lenSq = dx * dx + dy * dy;
-  if (lenSq < 1e-9) {
-    return Math.hypot(ax, ay);
+  // Fast AABB reject in world tangent space before trig
+  const maxExtent = Math.hypot(halfLengthKm, halfWidthKm);
+  if (
+    (aEast > maxExtent && bEast > maxExtent) ||
+    (aEast < -maxExtent && bEast < -maxExtent) ||
+    (aNorth > maxExtent && bNorth > maxExtent) ||
+    (aNorth < -maxExtent && bNorth < -maxExtent)
+  ) {
+    return { hit: false, tHit: 0 };
   }
-  const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / lenSq));
-  const cx = ax + t * dx;
-  const cy = ay + t * dy;
-  return Math.hypot(cx, cy);
+
+  // Rotate world (east, north) into jet-local (rightWing X, noseForward Y)
+  const hRad = (jetHeadingDeg * Math.PI) / 180;
+  const sinH = Math.sin(hRad);
+  const cosH = Math.cos(hRad);
+
+  const ax = aEast * cosH - aNorth * sinH;
+  const ay = aEast * sinH + aNorth * cosH;
+  const bx = bEast * cosH - bNorth * sinH;
+  const by = bEast * sinH + bNorth * cosH;
+
+  let tMin = 0;
+  let tMax = 1;
+
+  // X slab (wingspan: [-halfWidthKm, +halfWidthKm])
+  const dx = bx - ax;
+  if (Math.abs(dx) < 1e-9) {
+    if (ax < -halfWidthKm || ax > halfWidthKm) {
+      return { hit: false, tHit: 0 };
+    }
+  } else {
+    const t1 = (-halfWidthKm - ax) / dx;
+    const t2 = (halfWidthKm - ax) / dx;
+    tMin = Math.max(tMin, Math.min(t1, t2));
+    tMax = Math.min(tMax, Math.max(t1, t2));
+    if (tMin > tMax) {
+      return { hit: false, tHit: 0 };
+    }
+  }
+
+  // Y slab (fuselage length: [-halfLengthKm, +halfLengthKm])
+  const dy = by - ay;
+  if (Math.abs(dy) < 1e-9) {
+    if (ay < -halfLengthKm || ay > halfLengthKm) {
+      return { hit: false, tHit: 0 };
+    }
+  } else {
+    const t1 = (-halfLengthKm - ay) / dy;
+    const t2 = (halfLengthKm - ay) / dy;
+    tMin = Math.max(tMin, Math.min(t1, t2));
+    tMax = Math.min(tMax, Math.max(t1, t2));
+    if (tMin > tMax) {
+      return { hit: false, tHit: 0 };
+    }
+  }
+
+  if (tMax >= tMin && tMax >= 0 && tMin <= 1) {
+    return { hit: true, tHit: Math.max(0, Math.min(1, tMin)) };
+  }
+  return { hit: false, tHit: 0 };
 }
 
 function estimateJetPos(jet: NetJetState, nowMs: number): { lat: number; lng: number } {
@@ -1890,23 +1948,31 @@ export class GameWorldCore {
 
       let hitDetected = false;
 
+      const halfLenKm = this.config.weapons.jetHitboxLengthKm * 0.5;
+      const halfWidKm = this.config.weapons.jetHitboxWidthKm * 0.5;
+
       for (const targetJet of this.jets.values()) {
         if (targetJet.ownerId === b.ownerId) continue;
         if (!targetJet.flying || targetJet.hp <= 0) continue;
 
         const est = estimateJetPos(targetJet, nowMs);
-        const distKm = pointToSegmentDistKm(
+        const hitCheck = segmentIntersectsJetHitbox(
           est.lat,
           est.lng,
+          targetJet.headingDeg,
+          halfLenKm,
+          halfWidKm,
           prevLat,
           prevLng,
           next.lat,
           next.lng
         );
 
-        if (distKm <= this.config.weapons.jetHitRadiusKm) {
+        if (hitCheck.hit) {
           targetJet.hp = Math.max(0, targetJet.hp - b.damage);
           const destroyed = targetJet.hp <= 0;
+          const impactLat = prevLat + (next.lat - prevLat) * hitCheck.tHit;
+          const impactLng = prevLng + shortestLngDelta(prevLng, next.lng) * hitCheck.tHit;
 
           const hitEvent: NetJetHitEvent = {
             jetId: targetJet.id,
@@ -1919,8 +1985,8 @@ export class GameWorldCore {
             hp: targetJet.hp,
             maxHp: targetJet.maxHp,
             destroyed,
-            hitLat: est.lat,
-            hitLng: est.lng,
+            hitLat: impactLat,
+            hitLng: impactLng,
             timestampMs: nowMs,
           };
           this.broadcastAll({ type: 'JET_HIT', hit: hitEvent });
