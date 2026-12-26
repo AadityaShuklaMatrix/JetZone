@@ -25,7 +25,7 @@ describe('weapons — strict ammo, fire-rate, and tangent bullet physics', () =>
     const b1 = stepGun(gun, jet, true, 0.05);
     expect(b1).not.toBeNull();
     expect(b1!.headingDeg).toBe(60);
-    expect(b1!.speedKmh).toBe(Math.max(BULLET_MIN_SPEED_KMH, jet.speedKmh + 2200));
+    expect(b1!.speedKmh).toBe(Math.max(BULLET_MIN_SPEED_KMH, jet.speedKmh + 8000));
     expect(gun.ammo).toBe(BULLET_MAX_AMMO - 1);
 
     // Fire-rate gate: next tick within BULLET_FIRE_INTERVAL_SEC must NOT fire
@@ -39,7 +39,7 @@ describe('weapons — strict ammo, fire-rate, and tangent bullet physics', () =>
     expect(gun.ammo).toBe(BULLET_MAX_AMMO - 2);
   });
 
-  it('keeps fired bullets on their original tangent heading even after the jet turns, and expires at 12 km', () => {
+  it('keeps fired bullets on their original tangent heading even after the jet turns, and expires at 16 km', () => {
     const gun = createGunState();
     const jet = createParkedJet(25.0, 55.0, 90, null);
     takeOffJet(jet);
@@ -52,7 +52,7 @@ describe('weapons — strict ammo, fire-rate, and tangent bullet physics', () =>
     const b = stepGun(gun, jet, true, 0.05)!;
     expect(b).not.toBeNull();
     expect(b.headingDeg).toBe(90);
-    expect(b.speedKmh).toBeCloseTo(4200, 0);
+    expect(b.speedKmh).toBeCloseTo(14000, 0);
 
     // Turn jet sharply away while bullet continues straight East
     for (let i = 0; i < 20; i++) {
@@ -62,17 +62,17 @@ describe('weapons — strict ammo, fire-rate, and tangent bullet physics', () =>
     expect(jet.headingDeg).not.toBeCloseTo(90, 0);
     expect(b.headingDeg).toBe(90);
 
-    // At 4,200 km/h, 12 km takes ~10.29s; after 5s (~5.8 km) bullet must still be active
-    for (let i = 0; i < 80; i++) {
+    // At 14,000 km/h (3.89 km/s), 16 km takes ~4.11s; after 2s (~7.8 km) bullet must still be active
+    for (let i = 0; i < 20; i++) {
       stepGun(gun, jet, false, 0.05);
     }
-    expect(BULLET_MAX_RANGE_KM).toBe(12);
-    expect(b.traveledKm).toBeGreaterThan(4.5);
+    expect(BULLET_MAX_RANGE_KM).toBe(16);
+    expect(b.traveledKm).toBeGreaterThan(6.5);
     expect(b.traveledKm).toBeLessThan(BULLET_MAX_RANGE_KM);
     expect(gun.bullets).toHaveLength(1);
 
-    // Step until bullet crosses 12 km max range
-    for (let i = 0; i < 160; i++) {
+    // Step until bullet crosses 16 km max range
+    for (let i = 0; i < 60; i++) {
       stepGun(gun, jet, false, 0.05);
     }
     expect(b.traveledKm).toBeGreaterThanOrEqual(BULLET_MAX_RANGE_KM);

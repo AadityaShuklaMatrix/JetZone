@@ -40,6 +40,10 @@ export interface HitEffect {
   destroyed: boolean;
   ageSec: number;
   durationSec: number;
+  /** Instant 0ms client-predicted impact spark (no damage number until server confirms) */
+  predicted?: boolean;
+  /** Skip drawing the spark ring when a predicted spark was already drawn moments earlier */
+  skipSpark?: boolean;
 }
 
 export interface TargetingOverlayState {
@@ -48,9 +52,14 @@ export interface TargetingOverlayState {
   cursorWorld: { lat: number; lng: number } | null;
 }
 
-const FRUSTUM_MARGIN_PX = 120;
+const FRUSTUM_MARGIN_PX = 160;
 const MAX_TEXT_WIDTH_CACHE = 512;
-const SPRITE_BAKE_PX = 160;
+const SPRITE_BAKE_PX = 256;
+/** Real-world aircraft visual length in km so sprites scale 1:1 with the map & middle-75% hitbox */
+const AIRCRAFT_WORLD_VISUAL_KM = 1.68;
+const AIRCRAFT_BASE_REF_PX = 56;
+const MIN_WORLD_SCALE = 0.42;
+const MAX_WORLD_SCALE = 3.8;
 
 interface CachedAircraftSprite {
   ready: boolean;
@@ -252,24 +261,39 @@ export class FlightCanvasOverlay {
       this.drawBullets(ctx, bullets, cameraBearingDeg, project);
     }
 
+    // Compute O(1) world-to-screen scale once per frame so aircraft match their real-world hitbox across zooms
+    let worldSizeScale = 1;
+    if (jets.length > 0) {
+      const refJet = jets[0].jet;
+      const p0 = project(refJet.lng, refJet.lat);
+      const p1 = project(refJet.lng, refJet.lat + 1 / 111.32);
+      const pxPerKm = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+      if (Number.isFinite(pxPerKm) && pxPerKm > 0.1) {
+        worldSizeScale = Math.max(
+          MIN_WORLD_SCALE,
+          Math.min(MAX_WORLD_SCALE, (AIRCRAFT_WORLD_VISUAL_KM * pxPerKm) / AIRCRAFT_BASE_REF_PX)
+        );
+      }
+    }
+
     // 4. Zero-allocation 3-pass draw order: remote jets -> owned wingmen -> owned main jet on top
     const selectedId = targeting?.selectedJetId ?? null;
     for (let i = 0; i < jets.length; i++) {
       const item = jets[i];
       if (!item.isOwned) {
-        this.drawSingleJet(ctx, item, cameraBearingDeg, project, selectedId === item.id, nowMs);
+        this.drawSingleJet(ctx, item, cameraBearingDeg, project, selectedId === item.id, nowMs, worldSizeScale);
       }
     }
     for (let i = 0; i < jets.length; i++) {
       const item = jets[i];
       if (item.isOwned && !item.isMain) {
-        this.drawSingleJet(ctx, item, cameraBearingDeg, project, selectedId === item.id, nowMs);
+        this.drawSingleJet(ctx, item, cameraBearingDeg, project, selectedId === item.id, nowMs, worldSizeScale);
       }
     }
     for (let i = 0; i < jets.length; i++) {
       const item = jets[i];
       if (item.isOwned && item.isMain) {
-        this.drawSingleJet(ctx, item, cameraBearingDeg, project, selectedId === item.id, nowMs);
+        this.drawSingleJet(ctx, item, cameraBearingDeg, project, selectedId === item.id, nowMs, worldSizeScale);
       }
     }
 
@@ -289,7 +313,8 @@ export class FlightCanvasOverlay {
     cameraBearingDeg: number,
     project: (lng: number, lat: number) => ScreenPoint,
     isTargetingSelected: boolean,
-    nowMs: number
+    nowMs: number,
+    worldSizeScale: number
   ): void {
     const {
       jet,
@@ -329,7 +354,7 @@ export class FlightCanvasOverlay {
     ctx.save();
     ctx.translate(pos.x + shadowDx, pos.y + shadowDy);
     ctx.rotate(screenAngleRad);
-    ctx.scale(bankScaleX * shadowScale, shadowScale);
+    ctx.scale(bankScaleX * shadowScale * worldSizeScale, shadowScale * worldSizeScale);
     if (sprite.ready && sprite.shadow) {
       ctx.globalAlpha = jet.flying ? 0.34 : 0.45;
       ctx.drawImage(sprite.shadow, -halfSprite, -halfSprite, spriteSize, spriteSize);
@@ -371,7 +396,7 @@ export class FlightCanvasOverlay {
     if (ignitionFx && ignitionFx.forwardSurgePx > 0.05) {
       ctx.translate(0, -ignitionFx.forwardSurgePx);
     }
-    ctx.scale(bankScaleX, 1);
+    ctx.scale(bankScaleX * worldSizeScale, worldSizeScale);
 
     // Explosive afterburner ignition flash + expanding exhaust shockwave ring
     if (ignitionFx && ignitionFx.active) {
@@ -529,8 +554,10 @@ export class FlightCanvasOverlay {
       this.drawSelectionRing(ctx, pos, nowMs);
     }
 
+    const scaledHalfH = Math.max(22, halfSprite * worldSizeScale);
+
     // Visible health bar above every jet
-    this.drawHealthBar(ctx, pos.x, pos.y - 31, jet.hp, jet.maxHp);
+    this.drawHealthBar(ctx, pos.x, pos.y - (scaledHalfH + 7), jet.hp, jet.maxHp);
 
     // Label pill below jet
     let pillText: string;
@@ -561,7 +588,7 @@ export class FlightCanvasOverlay {
           ? '#e0f2fe'
           : '#cbd5e1'
         : '#fecaca';
-    this.drawCenteredPill(ctx, pos.x, pos.y + 32, pillText, borderColor, textColor);
+    this.drawCenteredPill(ctx, pos.x, pos.y + (scaledHalfH + 8), pillText, borderColor, textColor);
   }
 
   private formatEta(distanceKm: number, speedKmh: number): string {
@@ -925,18 +952,22 @@ export class FlightCanvasOverlay {
         ctx.arc(p.x, p.y, outerR, 0, Math.PI * 2);
         ctx.fill();
       } else {
-        const sparkR = 6 + t * 16;
-        ctx.strokeStyle = `rgba(253, 224, 71, ${(alpha * 0.95).toFixed(3)})`;
-        ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, sparkR, 0, Math.PI * 2);
-        ctx.stroke();
+        if (!fx.skipSpark) {
+          const sparkR = 6 + t * 16;
+          ctx.strokeStyle = `rgba(253, 224, 71, ${(alpha * 0.95).toFixed(3)})`;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, sparkR, 0, Math.PI * 2);
+          ctx.stroke();
+        }
 
-        ctx.font = `800 11px ${CANVAS_FONT_FAMILY}`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = `rgba(254, 202, 202, ${alpha.toFixed(3)})`;
-        ctx.fillText(`-${fx.damage}`, p.x, p.y - 14 - t * 18);
+        if (!fx.predicted && fx.damage > 0) {
+          ctx.font = `800 11px ${CANVAS_FONT_FAMILY}`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = `rgba(254, 202, 202, ${alpha.toFixed(3)})`;
+          ctx.fillText(`-${fx.damage}`, p.x, p.y - 14 - t * 18);
+        }
       }
     }
     ctx.restore();

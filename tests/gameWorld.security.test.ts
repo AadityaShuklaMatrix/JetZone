@@ -523,7 +523,7 @@ describe('GameWorldCore — exhaustive security, anti-cheat, combat, and offline
       if (shotMsg && shotMsg.type === 'SHOT_FIRED') {
         expect(shotMsg.shot.lat).toBeCloseTo(37.77, 1);
         expect(shotMsg.shot.lng).toBeCloseTo(-122.42, 1);
-        expect(shotMsg.shot.speedKmh).toBeLessThanOrEqual(14600);
+        expect(shotMsg.shot.speedKmh).toBeLessThanOrEqual(20400);
       }
 
       // Step simulation: Charlie in Tokyo must take 0 damage

@@ -146,7 +146,7 @@ export type ClientMessage =
     }
   | {
       type: 'SHOT_FIRED';
-      shot: Omit<NetShotEvent, 'ownerId'>;
+      shot: Omit<NetShotEvent, 'ownerId'> & { rttMs?: number };
     }
   | {
       type: 'DELETE_JET';

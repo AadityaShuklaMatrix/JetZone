@@ -115,9 +115,9 @@ export const DEFAULT_GAME_CONFIG: Readonly<ClientGameConfig> = {
     afterburnerKickDurationSec: 0.14,
   },
   weapons: {
-    bulletMaxRangeKm: 12,
-    bulletMinSpeedKmh: 3000,
-    bulletMuzzleVelocityBonusKmh: 2200,
+    bulletMaxRangeKm: 16,
+    bulletMinSpeedKmh: 14000,
+    bulletMuzzleVelocityBonusKmh: 8000,
     bulletMaxAmmo: 40,
     bulletRefillAmount: 10,
     bulletRefillIntervalSec: 10,

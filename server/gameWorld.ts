@@ -18,6 +18,8 @@ import {
 } from '../src/netProtocol';
 import { isLandCoordinate } from '../src/landMask';
 import { hexKey, latLngToHexAxial, snapToWorldHex } from '../src/hexGrid';
+import { segmentIntersectsJetHitbox, shortestLngDelta } from '../src/hitbox';
+export { segmentIntersectsJetHitbox };
 import {
   DEFAULT_AIRCRAFT_ID,
   DEFAULT_SKIN_ID,
@@ -100,12 +102,32 @@ interface ServerBullet {
   traveledKm: number;
   maxRangeKm: number;
   damage: number;
+  /** Lag-compensation rewind offset (ms) anchored to the shooter's one-way latency */
+  rewindMs: number;
+}
+
+interface JetHistorySample {
+  timestampMs: number;
+  lat: number;
+  lng: number;
+  headingDeg: number;
+  speedKmh: number;
+  turnRateDegPerSec: number;
+}
+
+interface JetHistoryRing {
+  samples: JetHistorySample[];
+  head: number;
+  count: number;
 }
 
 const METERS_PER_DEG_LAT = 111_320;
 const DISCONNECT_CLEANUP_INTERVAL_MS = 1000;
 const GUEST_PRUNE_INTERVAL_MS = 60_000;
 const TERRITORY_GRID_CELL_DEG = 0.1; // ~11.1 km latitude cell for O(1) spatial overlap checks
+const JET_GRID_CELL_DEG = 0.15; // ~16.7 km cell for O(1) bullet hit detection at 100k players
+const JET_HISTORY_SIZE = 16; // Fixed-size ring buffer (~1s of samples per jet, zero hot-path allocs)
+const MAX_LAG_COMP_REWIND_MS = 250; // Hard anti-cheat ceiling for lag-comp rewind
 const ACTIVITY_BUCKET_DEG = 0.5; // ~55 km coarse activity cell for O(1) active-zone guest spawns
 const MAX_HOT_BUCKETS = 16; // Bounded top-K active buckets so 100k players stay O(1)
 
@@ -259,10 +281,6 @@ function shortestAngleDeltaDeg(fromDeg: number, toDeg: number): number {
   return ((((toDeg - fromDeg) % 360) + 540) % 360) - 180;
 }
 
-function shortestLngDelta(fromLng: number, toLng: number): number {
-  return ((((toLng - fromLng) % 360) + 540) % 360) - 180;
-}
-
 function advanceCoords(
   lat: number,
   lng: number,
@@ -294,102 +312,22 @@ function bearingDegBetween(fromLat: number, fromLng: number, toLat: number, toLn
   return wrapHeadingDeg((Math.atan2(dEast, dNorth) * 180) / Math.PI);
 }
 
-/**
- * Oriented 2D hitbox test (middle 75% of aircraft fuselage & wingspan) using
- * exact swept-segment vs. local-space AABB (Liang-Barsky slab intersection).
- * Zero allocations, O(1), immune to high-speed bullet tunneling.
- * Returns { hit: true, tHit } where tHit in [0, 1] is the entry fraction along A->B.
- */
-export function segmentIntersectsJetHitbox(
-  jetLat: number,
-  jetLng: number,
-  jetHeadingDeg: number,
-  halfLengthKm: number,
-  halfWidthKm: number,
-  aLat: number,
-  aLng: number,
-  bLat: number,
-  bLng: number
-): { hit: boolean; tHit: number } {
-  const cosLat = Math.max(0.1, Math.cos((jetLat * Math.PI) / 180));
-  const aEast = shortestLngDelta(jetLng, aLng) * 111.32 * cosLat;
-  const aNorth = (aLat - jetLat) * 111.32;
-  const bEast = shortestLngDelta(jetLng, bLng) * 111.32 * cosLat;
-  const bNorth = (bLat - jetLat) * 111.32;
-
-  // Fast AABB reject in world tangent space before trig
-  const maxExtent = Math.hypot(halfLengthKm, halfWidthKm);
-  if (
-    (aEast > maxExtent && bEast > maxExtent) ||
-    (aEast < -maxExtent && bEast < -maxExtent) ||
-    (aNorth > maxExtent && bNorth > maxExtent) ||
-    (aNorth < -maxExtent && bNorth < -maxExtent)
-  ) {
-    return { hit: false, tHit: 0 };
-  }
-
-  // Rotate world (east, north) into jet-local (rightWing X, noseForward Y)
-  const hRad = (jetHeadingDeg * Math.PI) / 180;
-  const sinH = Math.sin(hRad);
-  const cosH = Math.cos(hRad);
-
-  const ax = aEast * cosH - aNorth * sinH;
-  const ay = aEast * sinH + aNorth * cosH;
-  const bx = bEast * cosH - bNorth * sinH;
-  const by = bEast * sinH + bNorth * cosH;
-
-  let tMin = 0;
-  let tMax = 1;
-
-  // X slab (wingspan: [-halfWidthKm, +halfWidthKm])
-  const dx = bx - ax;
-  if (Math.abs(dx) < 1e-9) {
-    if (ax < -halfWidthKm || ax > halfWidthKm) {
-      return { hit: false, tHit: 0 };
-    }
-  } else {
-    const t1 = (-halfWidthKm - ax) / dx;
-    const t2 = (halfWidthKm - ax) / dx;
-    tMin = Math.max(tMin, Math.min(t1, t2));
-    tMax = Math.min(tMax, Math.max(t1, t2));
-    if (tMin > tMax) {
-      return { hit: false, tHit: 0 };
-    }
-  }
-
-  // Y slab (fuselage length: [-halfLengthKm, +halfLengthKm])
-  const dy = by - ay;
-  if (Math.abs(dy) < 1e-9) {
-    if (ay < -halfLengthKm || ay > halfLengthKm) {
-      return { hit: false, tHit: 0 };
-    }
-  } else {
-    const t1 = (-halfLengthKm - ay) / dy;
-    const t2 = (halfLengthKm - ay) / dy;
-    tMin = Math.max(tMin, Math.min(t1, t2));
-    tMax = Math.min(tMax, Math.max(t1, t2));
-    if (tMin > tMax) {
-      return { hit: false, tHit: 0 };
-    }
-  }
-
-  if (tMax >= tMin && tMax >= 0 && tMin <= 1) {
-    return { hit: true, tHit: Math.max(0, Math.min(1, tMin)) };
-  }
-  return { hit: false, tHit: 0 };
-}
-
-function estimateJetPos(jet: NetJetState, nowMs: number): { lat: number; lng: number } {
+function estimateJetPos(jet: NetJetState, nowMs: number): { lat: number; lng: number; headingDeg: number } {
   if (!jet.flying || jet.speedKmh <= 0) {
-    return { lat: jet.lat, lng: jet.lng };
+    return { lat: jet.lat, lng: jet.lng, headingDeg: jet.headingDeg };
   }
-  const elapsedSec = Math.min(0.5, Math.max(0, (nowMs - jet.timestampMs) / 1000));
+  const elapsedSec = Math.min(0.25, Math.max(0, (nowMs - jet.timestampMs) / 1000));
   if (elapsedSec <= 0) {
-    return { lat: jet.lat, lng: jet.lng };
+    return { lat: jet.lat, lng: jet.lng, headingDeg: jet.headingDeg };
   }
   const headingMid = jet.headingDeg + jet.turnRateDegPerSec * elapsedSec * 0.5;
   const distMeters = ((jet.speedKmh * 1000) / 3600) * elapsedSec;
-  return advanceCoords(jet.lat, jet.lng, headingMid, distMeters);
+  const next = advanceCoords(jet.lat, jet.lng, headingMid, distMeters);
+  return {
+    lat: next.lat,
+    lng: next.lng,
+    headingDeg: wrapHeadingDeg(jet.headingDeg + jet.turnRateDegPerSec * elapsedSec),
+  };
 }
 
 export class GameWorldCore {
@@ -413,6 +351,9 @@ export class GameWorldCore {
   private botSeq = 0;
   private spawnSeedSeq = 0;
   private readonly jets = new Map<string, NetJetState>();
+  private readonly jetGrid = new Map<string, Set<string>>();
+  private readonly jetCellKey = new Map<string, string>();
+  private readonly jetHistory = new Map<string, JetHistoryRing>();
   private readonly connected = new Map<string, ClientSocket>();
   private readonly socketRateLimits = new Map<string, SocketRateLimitState>();
   private readonly lastChatAtMs = new Map<string, number>();
@@ -512,9 +453,144 @@ export class GameWorldCore {
     for (const jet of snap.jets) {
       jet.pitStopTimerSec = null;
       this.jets.set(jet.id, jet);
+      this.indexJet(jet);
       this.pendingDisconnectCleanupMs.set(jet.ownerId, now + this.config.fleet.disconnectGraceMs);
     }
     this.pruneExpiredGuests(now);
+  }
+
+  // ---- O(1) Spatial Jet Grid & Lag-Compensation Position Ring Buffer ----
+
+  private getJetCellCoords(lat: number, lng: number): { latCell: number; lngCell: number } {
+    return {
+      latCell: Math.floor(lat / JET_GRID_CELL_DEG),
+      lngCell: Math.floor(lng / JET_GRID_CELL_DEG),
+    };
+  }
+
+  private jetCellStr(latCell: number, lngCell: number): string {
+    return `${latCell}:${lngCell}`;
+  }
+
+  private indexJet(jet: NetJetState, recordHistoryMs?: number): void {
+    const { latCell, lngCell } = this.getJetCellCoords(jet.lat, jet.lng);
+    const nextKey = this.jetCellStr(latCell, lngCell);
+    const prevKey = this.jetCellKey.get(jet.id);
+    if (prevKey !== nextKey) {
+      if (prevKey !== undefined) {
+        const oldBucket = this.jetGrid.get(prevKey);
+        if (oldBucket) {
+          oldBucket.delete(jet.id);
+          if (oldBucket.size === 0) this.jetGrid.delete(prevKey);
+        }
+      }
+      let bucket = this.jetGrid.get(nextKey);
+      if (!bucket) {
+        bucket = new Set<string>();
+        this.jetGrid.set(nextKey, bucket);
+      }
+      bucket.add(jet.id);
+      this.jetCellKey.set(jet.id, nextKey);
+    }
+
+    if (recordHistoryMs !== undefined && jet.flying) {
+      let ring = this.jetHistory.get(jet.id);
+      if (!ring) {
+        ring = { samples: new Array<JetHistorySample>(JET_HISTORY_SIZE), head: 0, count: 0 };
+        this.jetHistory.set(jet.id, ring);
+      }
+      const existing = ring.samples[ring.head];
+      if (existing) {
+        existing.timestampMs = recordHistoryMs;
+        existing.lat = jet.lat;
+        existing.lng = jet.lng;
+        existing.headingDeg = jet.headingDeg;
+        existing.speedKmh = jet.speedKmh;
+        existing.turnRateDegPerSec = jet.turnRateDegPerSec;
+      } else {
+        ring.samples[ring.head] = {
+          timestampMs: recordHistoryMs,
+          lat: jet.lat,
+          lng: jet.lng,
+          headingDeg: jet.headingDeg,
+          speedKmh: jet.speedKmh,
+          turnRateDegPerSec: jet.turnRateDegPerSec,
+        };
+      }
+      ring.head = (ring.head + 1) % JET_HISTORY_SIZE;
+      if (ring.count < JET_HISTORY_SIZE) ring.count++;
+    } else if (!jet.flying) {
+      this.jetHistory.delete(jet.id);
+    }
+  }
+
+  private unindexJet(jetId: string): void {
+    const key = this.jetCellKey.get(jetId);
+    if (key !== undefined) {
+      const bucket = this.jetGrid.get(key);
+      if (bucket) {
+        bucket.delete(jetId);
+        if (bucket.size === 0) this.jetGrid.delete(key);
+      }
+      this.jetCellKey.delete(jetId);
+    }
+    this.jetHistory.delete(jetId);
+  }
+
+  /**
+   * Server-side lag compensation: interpolates a jet's exact recorded pose at `targetTimeMs`
+   * from its 16-slot ring buffer (zero allocations), falling back to bounded kinematic
+   * projection when `targetTimeMs` is newer than the latest sample.
+   */
+  private sampleJetPoseAt(
+    jet: NetJetState,
+    targetTimeMs: number
+  ): { lat: number; lng: number; headingDeg: number } {
+    if (!jet.flying || jet.speedKmh <= 0) {
+      return { lat: jet.lat, lng: jet.lng, headingDeg: jet.headingDeg };
+    }
+    const ring = this.jetHistory.get(jet.id);
+    if (!ring || ring.count === 0) {
+      return estimateJetPos(jet, targetTimeMs);
+    }
+
+    const newestIdx = (ring.head - 1 + JET_HISTORY_SIZE) % JET_HISTORY_SIZE;
+    const newest = ring.samples[newestIdx];
+    if (targetTimeMs >= newest.timestampMs) {
+      const elapsedSec = Math.min(0.25, (targetTimeMs - newest.timestampMs) / 1000);
+      if (elapsedSec <= 0) {
+        return { lat: newest.lat, lng: newest.lng, headingDeg: newest.headingDeg };
+      }
+      const headingMid = newest.headingDeg + newest.turnRateDegPerSec * elapsedSec * 0.5;
+      const distMeters = ((newest.speedKmh * 1000) / 3600) * elapsedSec;
+      const next = advanceCoords(newest.lat, newest.lng, headingMid, distMeters);
+      return {
+        lat: next.lat,
+        lng: next.lng,
+        headingDeg: wrapHeadingDeg(newest.headingDeg + newest.turnRateDegPerSec * elapsedSec),
+      };
+    }
+
+    // Walk backward through chronological samples to bracket targetTimeMs
+    let later = newest;
+    for (let offset = 1; offset < ring.count; offset++) {
+      const idx = (ring.head - 1 - offset + JET_HISTORY_SIZE * 2) % JET_HISTORY_SIZE;
+      const earlier = ring.samples[idx];
+      if (earlier.timestampMs <= targetTimeMs) {
+        const span = Math.max(1, later.timestampMs - earlier.timestampMs);
+        const alpha = Math.max(0, Math.min(1, (targetTimeMs - earlier.timestampMs) / span));
+        const lat = earlier.lat + (later.lat - earlier.lat) * alpha;
+        const lng = earlier.lng + shortestLngDelta(earlier.lng, later.lng) * alpha;
+        const headingDeg = wrapHeadingDeg(
+          earlier.headingDeg + shortestAngleDeltaDeg(earlier.headingDeg, later.headingDeg) * alpha
+        );
+        return { lat, lng, headingDeg };
+      }
+      later = earlier;
+    }
+
+    // Older than ring buffer -> return earliest available recorded sample
+    return { lat: later.lat, lng: later.lng, headingDeg: later.headingDeg };
   }
 
   // ---- O(1) Territory Spatial Index ----
@@ -1021,6 +1097,7 @@ export class GameWorldCore {
       for (const [jetId, jet] of this.jets) {
         if (jet.ownerId === userId) {
           this.jets.delete(jetId);
+          this.unindexJet(jetId);
           this.jetAmmo.delete(jetId);
           this.persistence.deleteJet(jetId);
           this.broadcastAll({ type: 'JET_DELETED', jetId, ownerId: userId });
@@ -1676,6 +1753,7 @@ export class GameWorldCore {
             timestampMs: now,
           };
           this.jets.set(stamped.id, stamped);
+          this.indexJet(stamped, stamped.flying ? now : undefined);
           this.persistence.saveJet(stamped);
           joinedJets.push(stamped);
           ownedJetsCount++;
@@ -1778,6 +1856,7 @@ export class GameWorldCore {
         timestampMs: now,
       };
       this.jets.set(stamped.id, stamped);
+      this.indexJet(stamped, stamped.flying ? now : undefined);
       this.persistence.saveJet(stamped);
       this.updateOnlinePlayerBucket(account.id, stamped.lat, stamped.lng);
       if (stamped.flying) {
@@ -1805,7 +1884,7 @@ export class GameWorldCore {
       const est = estimateJetPos(shooterJet, now);
       let originLat = est.lat;
       let originLng = est.lng;
-      if (isValidCoord(s.lat, s.lng) && approxDistanceKm(est.lat, est.lng, s.lat, s.lng) <= 1.5) {
+      if (isValidCoord(s.lat, s.lng) && approxDistanceKm(est.lat, est.lng, s.lat, s.lng) <= 2.5) {
         originLat = s.lat;
         originLng = s.lng;
       }
@@ -1815,6 +1894,16 @@ export class GameWorldCore {
         Math.min(this.limits.bulletMaxSpeedKmh, s.speedKmh)
       );
       const headingDeg = wrapHeadingDeg(s.headingDeg);
+
+      // Lag-compensation rewind window anchored to shooter's live RTT (strictly capped <= 250ms)
+      const reportedRttMs =
+        typeof s.rttMs === 'number' && Number.isFinite(s.rttMs)
+          ? Math.max(0, Math.min(400, s.rttMs))
+          : 0;
+      const rewindMs =
+        reportedRttMs > 0
+          ? Math.min(MAX_LAG_COMP_REWIND_MS, Math.round(reportedRttMs * 0.5 + 35))
+          : 0;
 
       const stampedShot: NetShotEvent = {
         ownerId: account.id,
@@ -1830,7 +1919,12 @@ export class GameWorldCore {
         shot: stampedShot,
       });
 
-      this.activeBullets.push({
+      // Reset stale lastSimMs when waking simulation from idle so Tick 1 never teleports bullets
+      if (!this.hasActiveSimulation()) {
+        this.lastSimMs = now;
+      }
+
+      const bullet: ServerBullet = {
         ownerId: account.id,
         attackerCallsign: account.callsign,
         jetId: stampedShot.jetId,
@@ -1841,7 +1935,23 @@ export class GameWorldCore {
         traveledKm: 0,
         maxRangeKm: this.config.weapons.bulletMaxRangeKm,
         damage: this.config.weapons.bulletDamage,
-      });
+        rewindMs,
+      };
+
+      // Immediate zero-delay catchup step for one-way shot travel time so close/medium hits
+      // register on the exact millisecond SHOT_FIRED arrives instead of waiting for setInterval.
+      const leadSec = reportedRttMs > 0 ? Math.min(0.12, Math.max(0.016, reportedRttMs / 2000)) : 0.016;
+      let bulletAlive = true;
+      let remainingLead = leadSec;
+      while (remainingLead > 1e-4 && bulletAlive) {
+        const sliceSec = Math.min(0.033, remainingLead);
+        remainingLead -= sliceSec;
+        bulletAlive = this.stepSingleBullet(bullet, now, sliceSec);
+      }
+
+      if (bulletAlive) {
+        this.activeBullets.push(bullet);
+      }
     } else if (msg.type === 'DELETE_JET') {
       if (typeof msg.jetId !== 'string') return;
       const jet = this.jets.get(msg.jetId);
@@ -1850,6 +1960,7 @@ export class GameWorldCore {
       if (this.countOwnedJets(account.id) <= 1) return;
 
       this.jets.delete(jet.id);
+      this.unindexJet(jet.id);
       this.jetAmmo.delete(jet.id);
       this.persistence.deleteJet(jet.id);
       this.broadcastExcept(account.id, {
@@ -1892,15 +2003,22 @@ export class GameWorldCore {
   public step(nowMs: number = Date.now()): boolean {
     const rawDtSec = Math.max(0.005, (nowMs - this.lastSimMs) / 1000);
     this.lastSimMs = nowMs;
-    const bulletDtSec = Math.min(0.25, rawDtSec);
+    // Cap bullet tick dt strictly and substep so bullets never teleport after idle gaps
+    const bulletDtSec = Math.min(0.08, rawDtSec);
+    const botDtSec = Math.min(0.25, rawDtSec);
     const autopilotDtSec = Math.min(2.0, rawDtSec);
 
     if (this.activeBullets.length > 0) {
-      this.stepBullets(nowMs, bulletDtSec);
+      let rem = bulletDtSec;
+      while (rem > 1e-4 && this.activeBullets.length > 0) {
+        const sub = Math.min(0.04, rem);
+        rem -= sub;
+        this.stepBullets(nowMs, sub);
+      }
     }
 
     if (this.hasActiveBotsOrMissions()) {
-      this.stepBots(nowMs, bulletDtSec);
+      this.stepBots(nowMs, botDtSec);
     }
 
     if (this.hasDisconnectedAirborneJets()) {
@@ -1952,6 +2070,7 @@ export class GameWorldCore {
       for (const [jetId, jet] of this.jets) {
         if (jet.ownerId === userId) {
           this.jets.delete(jetId);
+          this.unindexJet(jetId);
           this.jetAmmo.delete(jetId);
           this.persistence.deleteJet(jetId);
           removedAny = true;
@@ -1967,185 +2086,215 @@ export class GameWorldCore {
 
   private stepBullets(nowMs: number, dtSec: number): void {
     for (let i = this.activeBullets.length - 1; i >= 0; i--) {
-      const b = this.activeBullets[i];
-      const prevLat = b.lat;
-      const prevLng = b.lng;
-      const stepMeters = ((b.speedKmh * 1000) / 3600) * dtSec;
-      const next = advanceCoords(prevLat, prevLng, b.headingDeg, stepMeters);
-      b.lat = next.lat;
-      b.lng = next.lng;
-      b.traveledKm += stepMeters / 1000;
-
-      let hitDetected = false;
-
-      const halfLenKm = this.config.weapons.jetHitboxLengthKm * 0.5;
-      const halfWidKm = this.config.weapons.jetHitboxWidthKm * 0.5;
-
-      for (const targetJet of this.jets.values()) {
-        if (targetJet.ownerId === b.ownerId) continue;
-        if (!targetJet.flying || targetJet.hp <= 0) continue;
-
-        const est = estimateJetPos(targetJet, nowMs);
-        const hitCheck = segmentIntersectsJetHitbox(
-          est.lat,
-          est.lng,
-          targetJet.headingDeg,
-          halfLenKm,
-          halfWidKm,
-          prevLat,
-          prevLng,
-          next.lat,
-          next.lng
-        );
-
-        if (hitCheck.hit) {
-          targetJet.hp = Math.max(0, targetJet.hp - b.damage);
-          const destroyed = targetJet.hp <= 0;
-          const impactLat = prevLat + (next.lat - prevLat) * hitCheck.tHit;
-          const impactLng = prevLng + shortestLngDelta(prevLng, next.lng) * hitCheck.tHit;
-
-          const hitEvent: NetJetHitEvent = {
-            jetId: targetJet.id,
-            targetOwnerId: targetJet.ownerId,
-            targetCallsign: targetJet.ownerCallsign,
-            targetLabel: targetJet.label,
-            attackerOwnerId: b.ownerId,
-            attackerCallsign: b.attackerCallsign,
-            damage: b.damage,
-            hp: targetJet.hp,
-            maxHp: targetJet.maxHp,
-            destroyed,
-            hitLat: impactLat,
-            hitLng: impactLng,
-            timestampMs: nowMs,
-          };
-          this.broadcastAll({ type: 'JET_HIT', hit: hitEvent });
-
-          if (destroyed) {
-            if (isBotOwnerId(targetJet.ownerId)) {
-              this.handleBotDestroyed(targetJet, nowMs);
-            } else {
-              this.jets.delete(targetJet.id);
-              this.jetAmmo.delete(targetJet.id);
-              this.persistence.deleteJet(targetJet.id);
-
-              const attackerIsBot = isBotOwnerId(b.ownerId);
-              const attacker = attackerIsBot ? undefined : this.accounts.get(b.ownerId);
-              let capturedTerritory: NetTerritory | null = null;
-              let spawnedJet: NetJetState | null = null;
-
-              const parentTerr = this.territories.get(targetJet.parentTerritoryId);
-              if (parentTerr && parentTerr.ownerId === targetJet.ownerId) {
-                if (attacker) {
-                  parentTerr.ownerId = attacker.id;
-                  parentTerr.ownerCallsign = attacker.callsign;
-                  this.persistence.saveTerritory(parentTerr);
-                  capturedTerritory = { ...parentTerr };
-
-                  const jetSeq = attacker.nextJetSeq++;
-                  this.persistence.saveAccount(attacker);
-
-                  const attackerLoadout = this.getValidatedAccountLoadout(attacker);
-                  spawnedJet = {
-                    id: `${attacker.id}-j${jetSeq}`,
-                    ownerId: attacker.id,
-                    ownerCallsign: attacker.callsign,
-                    parentTerritoryId: parentTerr.id,
-                    label: `J${jetSeq}`,
-                    lat: parentTerr.centerLat,
-                    lng: parentTerr.centerLng,
-                    headingDeg: 0,
-                    speedKmh: 0,
-                    turnRateDegPerSec: 0,
-                    flying: false,
-                    landedTerritoryId: parentTerr.id,
-                    pitStopTimerSec: null,
-                    hp: 100,
-                    maxHp: 100,
-                    boostPhase: 'ready',
-                    boostTimerSec: 15,
-                    waypoint: null,
-                    aircraftId: attackerLoadout.aircraftId,
-                    skinId: attackerLoadout.skinId,
-                    timestampMs: nowMs,
-                  };
-                  this.jets.set(spawnedJet.id, spawnedJet);
-                  this.persistence.saveJet(spawnedJet);
-                } else if (attackerIsBot) {
-                  // Bots never steal a player's hex base; deploy a fresh replacement jet at home base.
-                  const victim = this.accounts.get(targetJet.ownerId);
-                  if (victim) {
-                    const jetSeq = victim.nextJetSeq++;
-                    this.persistence.saveAccount(victim);
-                    const victimLoadout = this.getValidatedAccountLoadout(victim);
-                    spawnedJet = {
-                      id: `${victim.id}-j${jetSeq}`,
-                      ownerId: victim.id,
-                      ownerCallsign: victim.callsign,
-                      parentTerritoryId: parentTerr.id,
-                      label: `J${jetSeq}`,
-                      lat: parentTerr.centerLat,
-                      lng: parentTerr.centerLng,
-                      headingDeg: 0,
-                      speedKmh: 0,
-                      turnRateDegPerSec: 0,
-                      flying: false,
-                      landedTerritoryId: parentTerr.id,
-                      pitStopTimerSec: null,
-                      hp: this.config.fleet.defaultMaxHp,
-                      maxHp: this.config.fleet.defaultMaxHp,
-                      boostPhase: 'ready',
-                      boostTimerSec: this.config.flight.boostDurationSec,
-                      waypoint: null,
-                      aircraftId: victimLoadout.aircraftId,
-                      skinId: victimLoadout.skinId,
-                      timestampMs: nowMs,
-                    };
-                    this.jets.set(spawnedJet.id, spawnedJet);
-                    this.persistence.saveJet(spawnedJet);
-                  }
-                  const mission = this.playerBotMissions.get(targetJet.ownerId);
-                  if (mission) {
-                    mission.streak = 0;
-                    mission.nextSpawnAtMs = nowMs + this.nextRandomBotDelayMs();
-                  }
-                  this.despawnBotsForPlayer(targetJet.ownerId);
-                }
-              }
-
-              let victimRemainingJets = 0;
-              for (const j of this.jets.values()) {
-                if (j.ownerId === targetJet.ownerId) victimRemainingJets++;
-              }
-
-              const captureEvent: NetTerritoryCapturedEvent = {
-                destroyedJetId: targetJet.id,
-                destroyedJetLabel: targetJet.label,
-                victimOwnerId: targetJet.ownerId,
-                victimCallsign: targetJet.ownerCallsign,
-                attackerOwnerId: b.ownerId,
-                attackerCallsign: b.attackerCallsign,
-                capturedTerritory,
-                spawnedJet,
-                victimWipedOut: victimRemainingJets === 0,
-                respawnDelaySec: this.config.fleet.wipeoutRespawnDelaySec,
-                timestampMs: nowMs,
-              };
-              this.broadcastAll({ type: 'TERRITORY_CAPTURED', capture: captureEvent });
-            }
-          } else if (!isBotOwnerId(targetJet.ownerId)) {
-            this.persistence.saveJet(targetJet);
-          }
-
-          hitDetected = true;
-          break;
-        }
-      }
-
-      if (hitDetected || b.traveledKm >= b.maxRangeKm) {
+      const alive = this.stepSingleBullet(this.activeBullets[i], nowMs, dtSec);
+      if (!alive) {
         this.activeBullets.splice(i, 1);
       }
     }
+  }
+
+  /**
+   * Advances a single bullet by `dtSec` and tests hits against nearby jets in O(1)
+   * using the spatial jet grid and lag-compensated position history.
+   * Returns `true` if the bullet remains in flight, or `false` if it hit or expired.
+   */
+  private stepSingleBullet(b: ServerBullet, nowMs: number, dtSec: number): boolean {
+    const prevLat = b.lat;
+    const prevLng = b.lng;
+    const stepMeters = ((b.speedKmh * 1000) / 3600) * dtSec;
+    const next = advanceCoords(prevLat, prevLng, b.headingDeg, stepMeters);
+    b.lat = next.lat;
+    b.lng = next.lng;
+    b.traveledKm += stepMeters / 1000;
+
+    const halfLenKm = this.config.weapons.jetHitboxLengthKm * 0.5;
+    const halfWidKm = this.config.weapons.jetHitboxWidthKm * 0.5;
+    const sampleTimeMs = b.rewindMs > 0 ? nowMs - b.rewindMs : nowMs;
+
+    // O(1) spatial query: inspect only the 3x3 jet-grid neighborhood around bullet midpoint
+    const midLat = (prevLat + next.lat) * 0.5;
+    const midLng = prevLng + shortestLngDelta(prevLng, next.lng) * 0.5;
+    const { latCell, lngCell } = this.getJetCellCoords(midLat, midLng);
+
+    let hitJet: NetJetState | null = null;
+    let bestTHit = 2;
+
+    for (let dLat = -1; dLat <= 1; dLat++) {
+      for (let dLng = -1; dLng <= 1; dLng++) {
+        const bucket = this.jetGrid.get(this.jetCellStr(latCell + dLat, lngCell + dLng));
+        if (!bucket) continue;
+        for (const jetId of bucket) {
+          const targetJet = this.jets.get(jetId);
+          if (!targetJet || targetJet.ownerId === b.ownerId) continue;
+          if (!targetJet.flying || targetJet.hp <= 0) continue;
+
+          const pose = this.sampleJetPoseAt(targetJet, sampleTimeMs);
+          const hitCheck = segmentIntersectsJetHitbox(
+            pose.lat,
+            pose.lng,
+            pose.headingDeg,
+            halfLenKm,
+            halfWidKm,
+            prevLat,
+            prevLng,
+            next.lat,
+            next.lng
+          );
+          if (hitCheck.hit && hitCheck.tHit < bestTHit) {
+            bestTHit = hitCheck.tHit;
+            hitJet = targetJet;
+          }
+        }
+      }
+    }
+
+    if (hitJet) {
+      const targetJet = hitJet;
+      targetJet.hp = Math.max(0, targetJet.hp - b.damage);
+      const destroyed = targetJet.hp <= 0;
+      const impactLat = prevLat + (next.lat - prevLat) * bestTHit;
+      const impactLng = prevLng + shortestLngDelta(prevLng, next.lng) * bestTHit;
+
+      const hitEvent: NetJetHitEvent = {
+        jetId: targetJet.id,
+        targetOwnerId: targetJet.ownerId,
+        targetCallsign: targetJet.ownerCallsign,
+        targetLabel: targetJet.label,
+        attackerOwnerId: b.ownerId,
+        attackerCallsign: b.attackerCallsign,
+        damage: b.damage,
+        hp: targetJet.hp,
+        maxHp: targetJet.maxHp,
+        destroyed,
+        hitLat: impactLat,
+        hitLng: impactLng,
+        timestampMs: nowMs,
+      };
+      this.broadcastAll({ type: 'JET_HIT', hit: hitEvent });
+
+      if (destroyed) {
+        if (isBotOwnerId(targetJet.ownerId)) {
+          this.handleBotDestroyed(targetJet, nowMs);
+        } else {
+          this.jets.delete(targetJet.id);
+          this.unindexJet(targetJet.id);
+          this.jetAmmo.delete(targetJet.id);
+          this.persistence.deleteJet(targetJet.id);
+
+          const attackerIsBot = isBotOwnerId(b.ownerId);
+          const attacker = attackerIsBot ? undefined : this.accounts.get(b.ownerId);
+          let capturedTerritory: NetTerritory | null = null;
+          let spawnedJet: NetJetState | null = null;
+
+          const parentTerr = this.territories.get(targetJet.parentTerritoryId);
+          if (parentTerr && parentTerr.ownerId === targetJet.ownerId) {
+            if (attacker) {
+              parentTerr.ownerId = attacker.id;
+              parentTerr.ownerCallsign = attacker.callsign;
+              this.persistence.saveTerritory(parentTerr);
+              capturedTerritory = { ...parentTerr };
+
+              const jetSeq = attacker.nextJetSeq++;
+              this.persistence.saveAccount(attacker);
+
+              const attackerLoadout = this.getValidatedAccountLoadout(attacker);
+              spawnedJet = {
+                id: `${attacker.id}-j${jetSeq}`,
+                ownerId: attacker.id,
+                ownerCallsign: attacker.callsign,
+                parentTerritoryId: parentTerr.id,
+                label: `J${jetSeq}`,
+                lat: parentTerr.centerLat,
+                lng: parentTerr.centerLng,
+                headingDeg: 0,
+                speedKmh: 0,
+                turnRateDegPerSec: 0,
+                flying: false,
+                landedTerritoryId: parentTerr.id,
+                pitStopTimerSec: null,
+                hp: 100,
+                maxHp: 100,
+                boostPhase: 'ready',
+                boostTimerSec: 15,
+                waypoint: null,
+                aircraftId: attackerLoadout.aircraftId,
+                skinId: attackerLoadout.skinId,
+                timestampMs: nowMs,
+              };
+              this.jets.set(spawnedJet.id, spawnedJet);
+              this.indexJet(spawnedJet);
+              this.persistence.saveJet(spawnedJet);
+            } else if (attackerIsBot) {
+              // Bots never steal a player's hex base; deploy a fresh replacement jet at home base.
+              const victim = this.accounts.get(targetJet.ownerId);
+              if (victim) {
+                const jetSeq = victim.nextJetSeq++;
+                this.persistence.saveAccount(victim);
+                const victimLoadout = this.getValidatedAccountLoadout(victim);
+                spawnedJet = {
+                  id: `${victim.id}-j${jetSeq}`,
+                  ownerId: victim.id,
+                  ownerCallsign: victim.callsign,
+                  parentTerritoryId: parentTerr.id,
+                  label: `J${jetSeq}`,
+                  lat: parentTerr.centerLat,
+                  lng: parentTerr.centerLng,
+                  headingDeg: 0,
+                  speedKmh: 0,
+                  turnRateDegPerSec: 0,
+                  flying: false,
+                  landedTerritoryId: parentTerr.id,
+                  pitStopTimerSec: null,
+                  hp: this.config.fleet.defaultMaxHp,
+                  maxHp: this.config.fleet.defaultMaxHp,
+                  boostPhase: 'ready',
+                  boostTimerSec: this.config.flight.boostDurationSec,
+                  waypoint: null,
+                  aircraftId: victimLoadout.aircraftId,
+                  skinId: victimLoadout.skinId,
+                  timestampMs: nowMs,
+                };
+                this.jets.set(spawnedJet.id, spawnedJet);
+                this.indexJet(spawnedJet);
+                this.persistence.saveJet(spawnedJet);
+              }
+              const mission = this.playerBotMissions.get(targetJet.ownerId);
+              if (mission) {
+                mission.streak = 0;
+                mission.nextSpawnAtMs = nowMs + this.nextRandomBotDelayMs();
+              }
+              this.despawnBotsForPlayer(targetJet.ownerId);
+            }
+          }
+
+          let victimRemainingJets = 0;
+          for (const j of this.jets.values()) {
+            if (j.ownerId === targetJet.ownerId) victimRemainingJets++;
+          }
+
+          const captureEvent: NetTerritoryCapturedEvent = {
+            destroyedJetId: targetJet.id,
+            destroyedJetLabel: targetJet.label,
+            victimOwnerId: targetJet.ownerId,
+            victimCallsign: targetJet.ownerCallsign,
+            attackerOwnerId: b.ownerId,
+            attackerCallsign: b.attackerCallsign,
+            capturedTerritory,
+            spawnedJet,
+            victimWipedOut: victimRemainingJets === 0,
+            respawnDelaySec: this.config.fleet.wipeoutRespawnDelaySec,
+            timestampMs: nowMs,
+          };
+          this.broadcastAll({ type: 'TERRITORY_CAPTURED', capture: captureEvent });
+        }
+      } else if (!isBotOwnerId(targetJet.ownerId)) {
+        this.persistence.saveJet(targetJet);
+      }
+
+      return false;
+    }
+
+    return b.traveledKm < b.maxRangeKm;
   }
 
   private stepDisconnectedAutopilot(nowMs: number, dtSec: number): void {
@@ -2208,9 +2357,11 @@ export class GameWorldCore {
         jet.waypoint = null;
         jet.landedTerritoryId = home.id;
         jet.pitStopTimerSec = null;
+        this.indexJet(jet);
         this.persistence.saveJet(jet);
         this.broadcastAll({ type: 'JET_STATE', jet });
       } else {
+        this.indexJet(jet, nowMs);
         if (shouldPersist) {
           this.persistence.saveJet(jet);
         }
@@ -2301,6 +2452,7 @@ export class GameWorldCore {
   }
 
   private ensureBotMissionScheduled(userId: string, nowMs: number): void {
+    if (this.config.bots.maxActiveBots <= 0) return;
     if (this.playerBotMissions.has(userId)) return;
     this.playerBotMissions.set(userId, {
       missionNumber: 0,
@@ -2349,6 +2501,7 @@ export class GameWorldCore {
     if (!bot) return;
     this.activeBots.delete(jetId);
     this.jets.delete(jetId);
+    this.unindexJet(jetId);
     const mission = this.playerBotMissions.get(bot.targetUserId);
     if (mission) {
       mission.activeBotIds.delete(jetId);
@@ -2432,6 +2585,7 @@ export class GameWorldCore {
     };
 
     this.jets.set(botJetId, botJet);
+    this.indexJet(botJet, nowMs);
     this.activeBots.set(botJetId, botState);
     mission.activeBotIds.add(botJetId);
 
@@ -2458,6 +2612,7 @@ export class GameWorldCore {
     const bot = this.activeBots.get(botJet.id);
     this.activeBots.delete(botJet.id);
     this.jets.delete(botJet.id);
+    this.unindexJet(botJet.id);
 
     this.broadcastAll({
       type: 'JET_DELETED',
@@ -2613,7 +2768,10 @@ export class GameWorldCore {
             bot.lastShotMs = nowMs;
             const shotSpeed = Math.min(
               this.limits.bulletMaxSpeedKmh,
-              bot.speedKmh + this.config.weapons.bulletMuzzleVelocityBonusKmh
+              Math.max(
+                this.config.weapons.bulletMinSpeedKmh,
+                bot.speedKmh + this.config.weapons.bulletMuzzleVelocityBonusKmh
+              )
             );
             const stampedShot: NetShotEvent = {
               ownerId: bot.ownerId,
@@ -2636,6 +2794,7 @@ export class GameWorldCore {
               traveledKm: 0,
               maxRangeKm: this.config.weapons.bulletMaxRangeKm,
               damage: this.config.weapons.bulletDamage,
+              rewindMs: 0,
             });
           }
         }
@@ -2648,6 +2807,7 @@ export class GameWorldCore {
       botJet.lat = next.lat;
       botJet.lng = next.lng;
       botJet.timestampMs = nowMs;
+      this.indexJet(botJet, nowMs);
 
       if (nowMs - bot.lastBroadcastMs >= this.config.bots.broadcastMs) {
         bot.lastBroadcastMs = nowMs;

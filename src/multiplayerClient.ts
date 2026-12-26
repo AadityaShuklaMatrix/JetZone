@@ -255,7 +255,7 @@ export class MultiplayerClient {
     this.send({ type: 'JET_UPDATE', jet });
   }
 
-  public sendShotFired(shot: Omit<NetShotEvent, 'ownerId'>): void {
+  public sendShotFired(shot: Omit<NetShotEvent, 'ownerId'> & { rttMs?: number }): void {
     this.send({ type: 'SHOT_FIRED', shot });
   }
 

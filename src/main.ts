@@ -72,6 +72,11 @@ import {
   WINGMAN_JET_SYNC_INTERVAL_MS,
 } from './netSync';
 import { isBotOwnerId, type AuthUser, type NetJetState, type NetTerritory } from './netProtocol';
+import { segmentIntersectsJetHitbox } from './hitbox';
+
+// Client visual hitbox half-extents (middle 75% of the 1.68 km world-scale aircraft)
+const CLIENT_PREDICT_HITBOX_HALF_LEN_KM = 0.63;
+const CLIENT_PREDICT_HITBOX_HALF_WID_KM = 0.6;
 
 interface LocalJet {
   id: string;
@@ -109,6 +114,7 @@ interface RemoteJet {
   hitFlashSec: number;
   boostIgnitionSec: number;
   lastPacketMs: number;
+  lastPredictedHitMs: number;
 }
 
 interface RecenterAnimation {
@@ -577,6 +583,7 @@ function upsertRemoteJet(net: NetJetState): void {
       hitFlashSec: 0,
       boostIgnitionSec: 0,
       lastPacketMs: now,
+      lastPredictedHitMs: 0,
     });
     return;
   }
@@ -877,6 +884,13 @@ const mp = new MultiplayerClient({
     }
   },
   onJetHit: (hit) => {
+    const rjTarget = hit.targetOwnerId !== mp.playerId ? remoteJets.get(hit.jetId) : undefined;
+    const recentlyPredicted =
+      !hit.destroyed &&
+      hit.attackerOwnerId === mp.playerId &&
+      rjTarget !== undefined &&
+      Date.now() - rjTarget.lastPredictedHitMs < 320;
+
     hitEffects.push({
       lat: hit.hitLat,
       lng: hit.hitLng,
@@ -884,6 +898,7 @@ const mp = new MultiplayerClient({
       destroyed: hit.destroyed,
       ageSec: 0,
       durationSec: hit.destroyed ? 0.7 : 0.45,
+      skipSpark: recentlyPredicted,
     });
 
     if (hit.targetOwnerId === mp.playerId) {
@@ -893,13 +908,10 @@ const mp = new MultiplayerClient({
         own.jet.maxHp = hit.maxHp;
         own.hitFlashSec = 0.2;
       }
-    } else {
-      const rj = remoteJets.get(hit.jetId);
-      if (rj) {
-        rj.jet.hp = hit.hp;
-        rj.jet.maxHp = hit.maxHp;
-        rj.hitFlashSec = 0.2;
-      }
+    } else if (rjTarget) {
+      rjTarget.jet.hp = hit.hp;
+      rjTarget.jet.maxHp = hit.maxHp;
+      rjTarget.hitFlashSec = 0.2;
     }
   },
   onJetRepair: (repair) => {
@@ -2071,6 +2083,10 @@ function stepWorldSimulation(
 
     const firedBullet = stepGun(local.gun, local.jet, isMain && firing, dt);
     if (firedBullet) {
+      // Ensure server has our freshest nose pose right as we fire
+      if (allowHeartbeat && nowWallMs - local.lastSentMs >= 30) {
+        sendLocalJetSnapshot(local, localTurn);
+      }
       mp.sendShotFired({
         jetId: local.id,
         lat: firedBullet.lat,
@@ -2078,7 +2094,47 @@ function stepWorldSimulation(
         headingDeg: firedBullet.headingDeg,
         speedKmh: firedBullet.speedKmh,
         timestampMs: nowWallMs,
+        ...(currentPingRttMs !== null ? { rttMs: currentPingRttMs } : {}),
       });
+    }
+
+    // 0ms client-side hit prediction: consume local bullets on visual impact and flash instant spark
+    // (Server remains 100% authoritative for HP, damage numbers, and kills)
+    if (local.gun.bullets.length > 0 && remoteJets.size > 0) {
+      for (let bi = local.gun.bullets.length - 1; bi >= 0; bi--) {
+        const b = local.gun.bullets[bi];
+        for (const rj of remoteJets.values()) {
+          if (!rj.jet.flying || rj.jet.hp <= 0) continue;
+          const hitCheck = segmentIntersectsJetHitbox(
+            rj.jet.lat,
+            rj.jet.lng,
+            rj.jet.headingDeg,
+            CLIENT_PREDICT_HITBOX_HALF_LEN_KM,
+            CLIENT_PREDICT_HITBOX_HALF_WID_KM,
+            b.prevLat,
+            b.prevLng,
+            b.lat,
+            b.lng
+          );
+          if (hitCheck.hit) {
+            const impactLat = b.prevLat + (b.lat - b.prevLat) * hitCheck.tHit;
+            const impactLng = b.prevLng + shortestLngDelta(b.prevLng, b.lng) * hitCheck.tHit;
+            local.gun.bullets.splice(bi, 1);
+            rj.hitFlashSec = 0.14;
+            rj.lastPredictedHitMs = nowWallMs;
+            hitEffects.push({
+              lat: impactLat,
+              lng: impactLng,
+              damage: 0,
+              destroyed: false,
+              ageSec: 0,
+              durationSec: 0.28,
+              predicted: true,
+            });
+            break;
+          }
+        }
+      }
     }
 
     if (allowHeartbeat) {
